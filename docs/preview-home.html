@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Switch Home - preview</title>
+<style>
+  :root {
+    --bg: #f4f0e6;
+    --ink: #1d1a14;
+    --muted: #8a8577;
+    --band: #d9d1bd;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #202024; font-family: "Segoe UI", Arial, sans-serif; }
+  .screen {
+    position: relative; width: 1280px; height: 720px; overflow: hidden;
+    background: var(--bg); color: var(--ink);
+  }
+  .display { font-family: Bahnschrift, "Arial Narrow", "Segoe UI", sans-serif; }
+
+  /* cabecalho */
+  header {
+    position: absolute; top: 34px; left: 64px; right: 64px;
+    display: flex; justify-content: space-between; align-items: flex-start;
+  }
+  .brand { font-size: 20px; letter-spacing: .22em; text-transform: uppercase; font-weight: 700; }
+  nav { display: flex; gap: 30px; margin-top: 16px; }
+  .nav {
+    font-size: 20px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--muted); padding-bottom: 9px; font-weight: 600;
+  }
+  .nav.active { color: var(--ink); border-bottom: 4px solid var(--ink); }
+
+  .clock { text-align: right; }
+  .time { font-size: 44px; line-height: 1; font-weight: 700; letter-spacing: .02em; }
+  .date { margin-top: 8px; font-size: 13px; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
+
+  .rule { position: absolute; top: 132px; left: 64px; right: 64px; height: 1px; background: rgba(29,26,20,.14); }
+
+  /* destaque */
+  .hero { position: absolute; top: 176px; left: 64px; width: 640px; }
+  .eyebrow { font-size: 13px; letter-spacing: .34em; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
+  h1 { margin: 0; font-size: 104px; line-height: .84; text-transform: uppercase; letter-spacing: -.01em; font-weight: 700; }
+  .studio { margin-top: 12px; font-size: 21px; color: rgba(29,26,20,.72); }
+  .badges { display: flex; gap: 10px; margin-top: 24px; }
+  .badge {
+    font-size: 13px; letter-spacing: .16em; text-transform: uppercase;
+    padding: 8px 14px; border-radius: 999px; font-weight: 700;
+  }
+  .badge.switch { background: #3fd6a3; color: #00261a; }
+  .badge.outline { border: 1.5px solid rgba(29,26,20,.28); color: var(--ink); }
+
+  .hero-cover {
+    position: absolute; right: 64px; top: 150px; width: 204px; height: 306px;
+    border-radius: 10px; overflow: hidden; border: 1px solid rgba(29,26,20,.14);
+  }
+  .hero-cover .mono { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-family: Bahnschrift, "Arial Narrow", sans-serif; font-size: 130px; font-weight: 700; color: rgba(255,255,255,.9); }
+  .hero-cover .cover-title {
+    position: absolute; left: 14px; bottom: 12px; right: 14px; color: #fff;
+    font-size: 17px; letter-spacing: .12em; text-transform: uppercase; font-weight: 700;
+  }
+
+  /* fileira de jogos */
+  .row { position: absolute; top: 436px; left: 64px; display: flex; gap: 16px; }
+  .card {
+    position: relative; width: 100px; height: 150px; border-radius: 7px; overflow: hidden;
+    border: 1px solid rgba(29,26,20,.16);
+  }
+  .card.focus { outline: 4px solid var(--ink); outline-offset: 5px; }
+  .card .mono {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-family: Bahnschrift, "Arial Narrow", sans-serif; font-size: 42px; font-weight: 700; color: rgba(255,255,255,.85);
+  }
+  .card .name {
+    position: absolute; left: 7px; right: 7px; bottom: 6px; color: rgba(255,255,255,.92);
+    font-size: 9px; letter-spacing: .08em; text-transform: uppercase; font-weight: 700;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  /* capas (arte abstrata de exemplo) */
+  .c1 { background: radial-gradient(circle at 30% 18%, rgba(255,255,255,.30), transparent 62%), linear-gradient(160deg,#ff9a4d,#b3311a 55%,#3a0d08); }
+  .c2 { background: radial-gradient(circle at 30% 18%, rgba(255,255,255,.22), transparent 62%), linear-gradient(160deg,#5b7fa6,#1b2436 60%,#0a0d14); }
+  .c3 { background: radial-gradient(circle at 30% 18%, rgba(255,255,255,.30), transparent 62%), linear-gradient(160deg,#ffb3d1,#c94b8e 55%,#5a1440); }
+  .c4 { background: radial-gradient(circle at 30% 18%, rgba(255,255,255,.30), transparent 62%), linear-gradient(160deg,#ffe08a,#7fae4a 55%,#274d1c); }
+  .c5 { background: radial-gradient(circle at 30% 18%, rgba(255,255,255,.28), transparent 62%), linear-gradient(160deg,#ff6b5e,#d92b1e 50%,#2151b0); }
+  .c6 { background: radial-gradient(circle at 30% 18%, rgba(255,255,255,.28), transparent 62%), linear-gradient(160deg,#8fe3d2,#2f8f86 50%,#b98a2e); }
+  .c7 { background: radial-gradient(circle at 30% 18%, rgba(255,255,255,.28), transparent 62%), linear-gradient(160deg,#ff7ad9,#8a2bd9 55%,#16d6a0); }
+  .c8 { background: radial-gradient(circle at 30% 18%, rgba(255,255,255,.28), transparent 62%), linear-gradient(160deg,#bdf0d8,#6cc7a8 55%,#3b8fbf); }
+
+  /* faixa de dicas */
+  footer {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 122px; background: var(--band);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 64px;
+  }
+  .hints, .hints-right { display: flex; align-items: center; gap: 30px; font-size: 20px; }
+  .hint { display: flex; align-items: center; gap: 9px; }
+  kbd {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 30px; height: 30px; border: 2px solid var(--ink); border-radius: 7px;
+    font-family: "Segoe UI", sans-serif; font-size: 14px; font-weight: 700; color: var(--ink);
+  }
+</style>
+</head>
+<body>
+  <div class="screen">
+    <header>
+      <div>
+        <div class="brand display">Switch Home</div>
+        <nav>
+          <span class="nav active">Inicio</span>
+          <span class="nav">Jogos</span>
+          <span class="nav">Configuracoes</span>
+          <span class="nav">Sobre</span>
+        </nav>
+      </div>
+      <div class="clock">
+        <div class="time display">20:45</div>
+        <div class="date">qua, 9 de dez</div>
+      </div>
+    </header>
+
+    <div class="rule"></div>
+
+    <main class="hero">
+      <div class="eyebrow">Ultimo jogado</div>
+      <h1 class="display">Hades</h1>
+      <div class="studio">Supergiant Games</div>
+      <div class="badges">
+        <span class="badge switch">Switch</span>
+        <span class="badge outline">12,5 h</span>
+      </div>
+    </main>
+
+    <div class="hero-cover c1">
+      <div class="mono">H</div>
+      <div class="cover-title">Hades</div>
+    </div>
+
+    <div class="row">
+      <div class="card c1 focus"><div class="mono">H</div><div class="name">Hades</div></div>
+      <div class="card c2"><div class="mono">HK</div><div class="name">Hollow Knight</div></div>
+      <div class="card c3"><div class="mono">C</div><div class="name">Celeste</div></div>
+      <div class="card c4"><div class="mono">SV</div><div class="name">Stardew Valley</div></div>
+      <div class="card c5"><div class="mono">MK</div><div class="name">Mario Kart 8</div></div>
+      <div class="card c6"><div class="mono">Z</div><div class="name">Zelda</div></div>
+      <div class="card c7"><div class="mono">S3</div><div class="name">Splatoon 3</div></div>
+      <div class="card c8"><div class="mono">AC</div><div class="name">Animal Crossing</div></div>
+    </div>
+
+    <footer>
+      <div class="hints">
+        <span class="hint"><kbd>A</kbd> Jogar</span>
+        <span class="hint"><kbd>Y</kbd> Opcoes</span>
+        <span class="hint"><kbd>B</kbd> Voltar</span>
+      </div>
+      <div class="hints-right"><kbd>L</kbd><kbd>R</kbd> Trocar destaque</div>
+    </footer>
+  </div>
+</body>
+</html>

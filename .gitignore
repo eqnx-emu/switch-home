@@ -1,0 +1,11 @@
+build/
+build.nx/
+romfs/
+*.nro
+*.nsp
+*.nso
+*.nacp
+*.elf
+*.npdm
+*.map
+*.log
