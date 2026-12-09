@@ -15,7 +15,7 @@ project(SwitchHome C CXX)
 
 set(APP_NAME "Switch Home")
 set(APP_AUTHOR "Switch Home")
-set(APP_VERSION "0.3.0" CACHE STRING "Versao (o CI passa a da tag)")
+set(APP_VERSION "0.3.1" CACHE STRING "Versao (o CI passa a da tag)")
 set(APP_TITLEID "0x0100000000001000")   # HOME oficial (qlaunch)
 
 # Headers do portlibs (ex.: glm, usado pelo renderer deko3d do borealis).
@@ -39,7 +39,14 @@ endif()
 # borealis (UI). Mesmo fork e commit que o Equinox usa.
 add_subdirectory(extern/borealis/library)
 
-add_executable(switch-home src/main.cpp src/home_activity.cpp src/updater.cpp)
+# Texto com FreeType (hinting leve) em vez do stb_truetype: letras mais lisas no
+# portatil (1280x720 a 1:1). Requer o pacote switch-freetype do devkitPro.
+target_compile_definitions(borealis PRIVATE FONS_USE_FREETYPE)
+target_include_directories(borealis PRIVATE $ENV{DEVKITPRO}/portlibs/switch/include/freetype2)
+# (o freetype do devkitPro usa harfbuzz no autohinter; ordem importa no link estatico)
+target_link_libraries(borealis freetype harfbuzz freetype bz2 png z)
+
+add_executable(switch-home src/main.cpp src/home_activity.cpp src/system_applet.cpp src/ecs_server.cpp src/updater.cpp src/config.cpp src/lock_activity.cpp src/settings_activity.cpp src/background_activity.cpp src/performance_activity.cpp src/quick_panel.cpp src/sysclk.cpp src/music.cpp src/theme.cpp src/usb_view.cpp src/greeny.cpp)
 target_compile_definitions(switch-home PRIVATE SWITCH_HOME_VERSION="${APP_VERSION}")
 set_target_properties(switch-home PROPERTIES CXX_STANDARD 20)
 target_include_directories(switch-home PRIVATE src)
@@ -117,9 +124,39 @@ add_dependencies(switch-home.nro romfs)
 # romfs.bin: os mesmos recursos do .nro, para o HOME instalado (exefs.nsp).
 # Vai em sdmc:/switch/switch-home/romfs.bin (o OTA atualiza os dois juntos).
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Carregador de homebrew (loader/, fork do nx-hbloader). Vai dentro do romfs, em
+# romfs:/loader/{main,main.npdm}; o HOME o entrega ao Atmosphere na hora de abrir
+# um .nro (codigo externo do ldr), sem arquivo nenhum em /atmosphere.
+# ---------------------------------------------------------------------------
+enable_language(ASM)
+add_executable(shloader loader/main.c loader/trampoline.s)
+target_include_directories(shloader PRIVATE loader)
+target_compile_definitions(shloader PRIVATE VERSION="v${APP_VERSION}")
+target_compile_options(shloader PRIVATE $<$<COMPILE_LANGUAGE:C>:-O2 -Wall>)
+target_link_options(shloader PRIVATE -Wl,-wrap,exit)
+
+# Dois npdm com o mesmo NSO: applet/ (no lugar do Album, pouca memoria) e
+# application/ (no lugar de um jogo instalado, memoria cheia, igual uLaunch).
+set(LOADER_OUT ${ROMFS_DIR}/loader)
+set(LOADER_FILES
+    ${LOADER_OUT}/applet/main ${LOADER_OUT}/applet/main.npdm
+    ${LOADER_OUT}/application/main ${LOADER_OUT}/application/main.npdm)
+add_custom_command(OUTPUT ${LOADER_FILES}
+    COMMAND ${CMAKE_COMMAND} -E rm -f ${LOADER_OUT}/main ${LOADER_OUT}/main.npdm
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${LOADER_OUT}/applet ${LOADER_OUT}/application
+    COMMAND ${NX_ELF2NSO_EXE} $<TARGET_FILE:shloader> ${LOADER_OUT}/applet/main
+    COMMAND ${CMAKE_COMMAND} -E copy ${LOADER_OUT}/applet/main ${LOADER_OUT}/application/main
+    COMMAND ${NX_NPDMTOOL_EXE} ${CMAKE_SOURCE_DIR}/loader/loader.json ${LOADER_OUT}/applet/main.npdm
+    COMMAND ${NX_NPDMTOOL_EXE} ${CMAKE_SOURCE_DIR}/loader/loader_app.json ${LOADER_OUT}/application/main.npdm
+    DEPENDS shloader ${CMAKE_SOURCE_DIR}/loader/loader.json ${CMAKE_SOURCE_DIR}/loader/loader_app.json romfs
+    COMMENT "Carregador de homebrew (romfs:/loader)")
+add_custom_target(loader_files DEPENDS ${LOADER_FILES})
+add_dependencies(switch-home.nro loader_files)
+
 find_program(NX_BUILD_ROMFS_EXE NAMES build_romfs HINTS "$ENV{DEVKITPRO}/tools/bin")
 add_custom_target(romfs.bin
-    DEPENDS shaders
+    DEPENDS shaders loader_files
     COMMAND ${NX_BUILD_ROMFS_EXE} ${ROMFS_DIR} ${CMAKE_BINARY_DIR}/romfs.bin
     COMMENT "Gerando romfs.bin")
 

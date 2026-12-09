@@ -1,5 +1,127 @@
+diff --git a/library/include/borealis/core/application.hpp b/library/include/borealis/core/application.hpp
+index 857aee54..838ded02 100644
+--- a/library/include/borealis/core/application.hpp
++++ b/library/include/borealis/core/application.hpp
+@@ -147,6 +147,12 @@ class Application
+      */
+     static void giveFocus(View* view);
+ 
++    /**
++     * Called by a view being destroyed: drops every reference the app keeps
++     * to it (current focus, focus stack) without calling any of its callbacks.
++     */
++    static void forgetView(View* view);
++
+     inline static Style getStyle()
+     {
+         return brls::getStyle();
+diff --git a/library/include/borealis/core/audio.hpp b/library/include/borealis/core/audio.hpp
+index e949b6d4..f475e6ba 100644
+--- a/library/include/borealis/core/audio.hpp
++++ b/library/include/borealis/core/audio.hpp
+@@ -16,6 +16,8 @@
+ 
+ #pragma once
+ 
++#include <string>
++
+ namespace brls
+ {
+ 
+@@ -70,6 +72,12 @@ class AudioPlayer
+      */
+     virtual void suspend() {};
+     virtual void resume() {};
++
++    /**
++     * Folder with replacement sounds (<name>.wav, PCM 16 bits, 1 or 2 channels).
++     * Empty string goes back to the built-in sounds. Loaded sounds are reloaded.
++     */
++    virtual void setOverrideDir(const std::string& dir) {};
+ };
+ 
+ // An AudioPlayer that does nothing
+diff --git a/library/include/borealis/core/view.hpp b/library/include/borealis/core/view.hpp
+index 9210e8f1..e5267a73 100644
+--- a/library/include/borealis/core/view.hpp
++++ b/library/include/borealis/core/view.hpp
+@@ -843,6 +843,16 @@ class View
+         this->setBackground(ViewBackground::SHAPE_COLOR);
+     }
+ 
++    /**
++     * Applies fn to the background, border and line colors (live theme switch).
++     */
++    inline void remapColors(const std::function<NVGcolor(NVGcolor)>& fn)
++    {
++        this->backgroundColor = fn(this->backgroundColor);
++        this->borderColor     = fn(this->borderColor);
++        this->lineColor       = fn(this->lineColor);
++    }
++
+     /**
+      * Sets the view shape border color.
+      */
+diff --git a/library/include/borealis/extern/nanovg/fontstash.h b/library/include/borealis/extern/nanovg/fontstash.h
+index 774a954d..8ae625ca 100644
+--- a/library/include/borealis/extern/nanovg/fontstash.h
++++ b/library/include/borealis/extern/nanovg/fontstash.h
+@@ -488,7 +488,8 @@ int fons__tt_buildGlyphBitmap(FONSttFontImpl *font, int glyph, float size, float
+ 	FT_Fixed advFixed;
+ 	FONS_NOTUSED(scale);
+ 
+-	ftError = FT_Set_Pixel_Sizes(font->font, 0, size);
++	// Switch Home: tamanho fracionario (26.6) em vez de truncar para pixels inteiros.
++	ftError = FT_Set_Char_Size(font->font, 0, (FT_F26Dot6)(size * 64.0f + 0.5f), 72, 72);
+ 	if (ftError) return 0;
+ 	ftError = FT_Load_Glyph(font->font, glyph, FT_LOAD_RENDER | FT_LOAD_FORCE_AUTOHINT | FT_LOAD_TARGET_LIGHT);
+ 	if (ftError) return 0;
+@@ -517,8 +518,10 @@ void fons__tt_renderGlyphBitmap(FONSttFontImpl *font, unsigned char *output, int
+ 	FONS_NOTUSED(glyph);	// glyph has already been loaded by fons__tt_buildGlyphBitmap
+ 
+ 	for ( y = 0; y < ftGlyph->bitmap.rows; y++ ) {
++		// Switch Home: respeita o pitch do bitmap (pode ter padding por linha).
++		ftGlyphOffset = (int)y * ftGlyph->bitmap.pitch;
+ 		for ( x = 0; x < ftGlyph->bitmap.width; x++ ) {
+-			output[(y * outStride) + x] = ftGlyph->bitmap.buffer[ftGlyphOffset++];
++			output[(y * outStride) + x] = ftGlyph->bitmap.buffer[ftGlyphOffset + x];
+ 		}
+ 	}
+ }
+@@ -526,8 +529,9 @@ void fons__tt_renderGlyphBitmap(FONSttFontImpl *font, unsigned char *output, int
+ int fons__tt_getGlyphKernAdvance(FONSttFontImpl *font, int glyph1, int glyph2)
+ {
+ 	FT_Vector ftKerning;
+-	FT_Get_Kerning(font->font, glyph1, glyph2, FT_KERNING_DEFAULT, &ftKerning);
+-	return (int)((ftKerning.x + 32) >> 6);  // Round up and convert to integer
++	// Switch Home: em unidades da fonte, como no stb (fons__getQuad multiplica pela escala).
++	if (FT_Get_Kerning(font->font, glyph1, glyph2, FT_KERNING_UNSCALED, &ftKerning)) return 0;
++	return (int)ftKerning.x;
+ }
+ 
+ #else
+diff --git a/library/include/borealis/platforms/switch/switch_audio.hpp b/library/include/borealis/platforms/switch/switch_audio.hpp
+index 8ab7bec0..27e577b7 100644
+--- a/library/include/borealis/platforms/switch/switch_audio.hpp
++++ b/library/include/borealis/platforms/switch/switch_audio.hpp
+@@ -39,9 +39,15 @@ class SwitchAudioPlayer : public AudioPlayer
+     void suspend() override;
+     void resume() override;
+ 
++    void setOverrideDir(const std::string& dir) override;
++
+   private:
+     bool init   = false; // the qlaunch BFSAR is open
+     bool active = false; // the Pulsar player holds audren
++    std::string overrideDir;
++
++    void freeSounds();
++    bool loadOverride(enum Sound sound);
+ 
+     PLSR_BFSAR qlaunchBfsar;
+ 
 diff --git a/library/lib/core/application.cpp b/library/lib/core/application.cpp
-index 48832710..1c6fd3fe 100644
+index 48832710..13d2a309 100644
 --- a/library/lib/core/application.cpp
 +++ b/library/lib/core/application.cpp
 @@ -66,8 +66,8 @@
@@ -27,11 +149,462 @@ index 48832710..1c6fd3fe 100644
          } else {
              controllerState.repeatingButtonStop[i] = 0;
          }
+@@ -667,7 +673,8 @@ bool Application::setInputType(InputType type)
+     if (type == InputType::GAMEPAD)
+     {
+         Application::setDrawCoursor(false);
+-        Application::currentFocus->onFocusGained();
++        if (Application::currentFocus)
++            Application::currentFocus->onFocusGained();
+     }
+ 
+     return true;
+@@ -922,6 +929,22 @@ void Application::giveFocus(View* view)
+     View* oldFocus = Application::currentFocus;
+     View* newFocus = view ? view->getDefaultFocus() : nullptr;
+ 
++    // Clearing the focus (giveFocus(nullptr)) must really clear it: callers
++    // free the focused view right after, and a stale currentFocus would get
++    // onFocusLost() called on freed memory by the next giveFocus.
++    if (!view)
++    {
++        if (oldFocus)
++        {
++            Application::currentFocus = nullptr;
++            if (Application::repetitionOldFocus == oldFocus)
++                Application::repetitionOldFocus = nullptr;
++            oldFocus->onFocusLost();
++            Application::globalHintsUpdateEvent.fire();
++        }
++        return;
++    }
++
+     if (oldFocus != newFocus && newFocus != nullptr)
+     {
+         if (oldFocus)
+@@ -940,6 +963,26 @@ void Application::giveFocus(View* view)
+     }
+ }
+ 
++void Application::forgetView(View* view)
++{
++    if (!view)
++        return;
++
++    if (Application::currentFocus == view)
++    {
++        Application::currentFocus = nullptr;
++        Application::globalHintsUpdateEvent.fire();
++    }
++    if (Application::repetitionOldFocus == view)
++        Application::repetitionOldFocus = nullptr;
++
++    // Keep the stack size (it pairs with the activity stack); popActivity
++    // falls back to the activity content view for a null entry.
++    for (View*& saved : Application::focusStack)
++        if (saved == view)
++            saved = nullptr;
++}
++
+ bool Application::popActivity(TransitionAnimation animation, std::function<void(void)> cb, bool free)
+ {
+     if (Application::activitiesStack.size() <= 1) // never pop the first activity
+@@ -969,7 +1012,13 @@ bool Application::popActivity(TransitionAnimation animation, std::function<void(
+     {
+         View* newFocus = Application::focusStack[Application::focusStack.size() - 1];
+ 
+-        if (!toShow || newFocus->getParentActivity() == toShow)
++        if (!newFocus)
++        {
++            // The saved focus was destroyed meanwhile (see forgetView)
++            if (toShow)
++                Application::giveFocus(toShow->getContentView());
++        }
++        else if (!toShow || newFocus->getParentActivity() == toShow)
+         {
+             Logger::debug("Giving focus to {}, and removing it from the focus stack", newFocus->describe());
+             Application::giveFocus(newFocus);
+@@ -1013,11 +1062,10 @@ void Application::pushActivity(Activity* activity, TransitionAnimation animation
+     Application::blockInputs();
+ 
+     // Focus
+-    if (!Application::activitiesStack.empty() && Application::currentFocus != nullptr)
+-    {
+-        Logger::debug("Pushing {} to the focus stack", Application::currentFocus->describe());
++    // Always push (also a null focus) so the focus stack stays paired with the
++    // activity stack; popActivity handles a null entry.
++    if (!Application::activitiesStack.empty())
+         Application::focusStack.push_back(Application::currentFocus);
+-    }
+ 
+     // Create the activity content view
+     activity->setContentView(activity->createContentView());
+diff --git a/library/lib/core/view.cpp b/library/lib/core/view.cpp
+index 60e06842..88212567 100644
+--- a/library/lib/core/view.cpp
++++ b/library/lib/core/view.cpp
+@@ -1571,8 +1571,7 @@ View::~View()
+     }
+ 
+     // Focus sanity check
+-    if (Application::getCurrentFocus() == this)
+-        Application::giveFocus(nullptr);
++    Application::forgetView(this);
+ 
+     Application::tryDeinitFirstResponder(this);
+     for (GestureRecognizer* recognizer : this->gestureRecognizers)
+diff --git a/library/lib/platforms/switch/switch_audio.cpp b/library/lib/platforms/switch/switch_audio.cpp
+index e43e9a4b..263ad7d2 100644
+--- a/library/lib/platforms/switch/switch_audio.cpp
++++ b/library/lib/platforms/switch/switch_audio.cpp
+@@ -17,6 +17,11 @@
+ 
+ #include <borealis/core/logger.hpp>
+ #include <borealis/platforms/switch/switch_audio.hpp>
++#include <malloc.h>
++
++#include <cstdio>
++#include <cstring>
++#include <vector>
+ 
+ namespace brls
+ {
+@@ -42,6 +47,159 @@ const std::string SOUNDS_MAP[_SOUND_MAX] = {
+     "SeSliderRelease" // SOUND_SLIDER_RELEASE
+ };
+ 
++// File names looked up in the override folder (<name>.wav)
++const char* OVERRIDE_NAMES[_SOUND_MAX] = {
++    "", // SOUND_NONE
++    "focus", // SOUND_FOCUS_CHANGE
++    "focus_error", // SOUND_FOCUS_ERROR
++    "click", // SOUND_CLICK
++    "back", // SOUND_BACK
++    "focus_sidebar", // SOUND_FOCUS_SIDEBAR
++    "click_error", // SOUND_CLICK_ERROR
++    "honk", // SOUND_HONK
++    "click_sidebar", // SOUND_CLICK_SIDEBAR
++    "touch_unfocus", // SOUND_TOUCH_UNFOCUS
++    "touch", // SOUND_TOUCH
++    "slider_tick", // SOUND_SLIDER_TICK
++    "slider_release" // SOUND_SLIDER_RELEASE
++};
++
++namespace
++{
++    uint32_t le32(const unsigned char* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
++    uint16_t le16(const unsigned char* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
++
++    // Loads a PCM16 .wav into a Pulsar sound (same layout as plsrPlayerLoadWave,
++    // so plsrPlayerFree/Play work on it).
++    PLSR_PlayerSoundId loadWavSound(const std::string& path)
++    {
++        PLSR_Player* player = plsrPlayerGetInstance();
++        if (!player)
++            return PLSR_PLAYER_INVALID_SOUND;
++
++        FILE* file = fopen(path.c_str(), "rb");
++        if (!file)
++            return PLSR_PLAYER_INVALID_SOUND;
++
++        unsigned char header[12];
++        uint16_t channels = 0, bits = 0, format = 0;
++        uint32_t rate = 0, dataSize = 0;
++        bool found    = false;
++        if (fread(header, 1, 12, file) == 12 && !memcmp(header, "RIFF", 4) && !memcmp(header + 8, "WAVE", 4))
++        {
++            unsigned char chunk[8];
++            while (fread(chunk, 1, 8, file) == 8)
++            {
++                uint32_t size = le32(chunk + 4);
++                if (!memcmp(chunk, "fmt ", 4) && size >= 16)
++                {
++                    unsigned char fmt[16];
++                    if (fread(fmt, 1, 16, file) != 16)
++                        break;
++                    format   = le16(fmt);
++                    channels = le16(fmt + 2);
++                    rate     = le32(fmt + 4);
++                    bits     = le16(fmt + 14);
++                    fseek(file, (long)(size - 16 + (size & 1)), SEEK_CUR);
++                }
++                else if (!memcmp(chunk, "data", 4))
++                {
++                    dataSize = size;
++                    found    = true;
++                    break;
++                }
++                else
++                    fseek(file, (long)(size + (size & 1)), SEEK_CUR);
++            }
++        }
++
++        // Short UI sounds only: PCM 16 bits, mono/stereo, up to 512 KB (~2.7 s stereo 48 kHz)
++        if (!found || format != 1 || bits != 16 || channels < 1 || channels > PLSR_PLAYER_SINK_CHANNELS
++            || rate < 8000 || rate > 48000 || dataSize == 0 || dataSize > 512 * 1024)
++        {
++            Logger::warning("Ignoring sound override {}: use PCM 16-bit WAV", path);
++            fclose(file);
++            return PLSR_PLAYER_INVALID_SOUND;
++        }
++
++        std::vector<int16_t> samples(dataSize / 2);
++        size_t got = fread(samples.data(), 2, samples.size(), file);
++        fclose(file);
++        size_t frames = got / channels;
++        if (frames == 0)
++            return PLSR_PLAYER_INVALID_SOUND;
++
++        PLSR_PlayerSound* sound = (PLSR_PlayerSound*)malloc(sizeof(PLSR_PlayerSound));
++        if (!sound)
++            return PLSR_PLAYER_INVALID_SOUND;
++        sound->channelCount = 0;
++
++        bool ok = true;
++        for (unsigned int channel = 0; channel < channels && ok; channel++)
++        {
++            PLSR_PlayerSoundChannel& out = sound->channels[channel];
++            memset(&out.wavebuf, 0, sizeof(AudioDriverWaveBuf));
++            out.mempool   = NULL;
++            out.mempoolId = -1;
++            out.voiceId   = -1;
++            sound->channelCount++;
++
++            for (int id = player->config.startVoiceId; id <= player->config.endVoiceId; id++)
++            {
++                if (!player->driver.in_voices[id].is_used)
++                {
++                    out.voiceId = id;
++                    break;
++                }
++            }
++            if (out.voiceId == -1 || !audrvVoiceInit(&player->driver, out.voiceId, 1, PcmFormat_Int16, rate))
++            {
++                out.voiceId = -1;
++                ok          = false;
++                break;
++            }
++
++            audrvVoiceSetDestinationMix(&player->driver, out.voiceId, AUDREN_FINAL_MIX_ID);
++            if (channels == 1)
++            {
++                for (unsigned int i = 0; i < PLSR_PLAYER_SINK_CHANNELS; i++)
++                    audrvVoiceSetMixFactor(&player->driver, out.voiceId, 0.5f, 0, player->config.sinkChannels[i]);
++            }
++            else
++                audrvVoiceSetMixFactor(&player->driver, out.voiceId, 0.5f, 0, player->config.sinkChannels[channel]);
++
++            size_t bytes   = frames * 2;
++            size_t aligned = (bytes + (AUDREN_MEMPOOL_ALIGNMENT - 1)) & ~(size_t)(AUDREN_MEMPOOL_ALIGNMENT - 1);
++            out.mempool    = memalign(AUDREN_MEMPOOL_ALIGNMENT, aligned);
++            if (!out.mempool)
++            {
++                ok = false;
++                break;
++            }
++            memset(out.mempool, 0, aligned);
++            int16_t* dst = (int16_t*)out.mempool;
++            for (size_t i = 0; i < frames; i++)
++                dst[i] = samples[i * channels + channel];
++
++            out.wavebuf.data_raw          = out.mempool;
++            out.wavebuf.size              = bytes;
++            out.wavebuf.end_sample_offset = (s32)frames;
++
++            armDCacheFlush(out.mempool, aligned);
++            out.mempoolId = audrvMemPoolAdd(&player->driver, out.mempool, aligned);
++            audrvMemPoolAttach(&player->driver, out.mempoolId);
++            audrvUpdate(&player->driver);
++        }
++
++        if (!ok)
++        {
++            plsrPlayerFree(sound);
++            return PLSR_PLAYER_INVALID_SOUND;
++        }
++        return sound;
++    }
++} // namespace
++
+ SwitchAudioPlayer::SwitchAudioPlayer()
+ {
+     // Init the sounds array
+@@ -65,7 +223,15 @@ SwitchAudioPlayer::SwitchAudioPlayer()
+         sprintf(bfsarPath, "%s:%s", QLAUNCH_MOUNT_POINT, BFSAR_PATH);
+     }
+     else
+-        sprintf(bfsarPath, "%s:%s", ROMFS_MOUNT_POINT, BFSAR_PATH);
++    {
++        // Switch Home: o "romfs" do HOME e trocado pelo romfs.bin do cartao; o
++        // romfs original do qlaunch (com os sons) e montado a parte.
++        Result result = romfsMountSelf(QLAUNCH_MOUNT_POINT);
++        if (R_SUCCEEDED(result))
++            sprintf(bfsarPath, "%s:%s", QLAUNCH_MOUNT_POINT, BFSAR_PATH);
++        else
++            sprintf(bfsarPath, "%s:%s", ROMFS_MOUNT_POINT, BFSAR_PATH);
++    }
+ 
+     // Open qlaunch BFSAR
+     PLSR_RC rc = plsrBFSAROpen(bfsarPath, &this->qlaunchBfsar);
+@@ -83,7 +249,7 @@ SwitchAudioPlayer::SwitchAudioPlayer()
+ 
+ void SwitchAudioPlayer::resume()
+ {
+-    if (!this->init || this->active)
++    if (this->active || (!this->init && this->overrideDir.empty()))
+         return;
+ 
+     PLSR_RC rc = plsrPlayerInit();
+@@ -103,15 +269,46 @@ void SwitchAudioPlayer::suspend()
+ 
+     // Sounds belong to the player instance: free them before it goes away,
+     // play() loads them again on demand
++    this->freeSounds();
++
++    plsrPlayerExit();
++    this->active = false;
++}
++
++void SwitchAudioPlayer::freeSounds()
++{
+     for (size_t sound = 0; sound < _SOUND_MAX; sound++)
+     {
+-        if (this->sounds[sound] != PLSR_PLAYER_INVALID_SOUND)
++        if (this->sounds[sound] != PLSR_PLAYER_INVALID_SOUND && this->active)
+             plsrPlayerFree(this->sounds[sound]);
+         this->sounds[sound] = PLSR_PLAYER_INVALID_SOUND;
+     }
++}
+ 
+-    plsrPlayerExit();
+-    this->active = false;
++void SwitchAudioPlayer::setOverrideDir(const std::string& dir)
++{
++    std::string normalized = dir;
++    if (!normalized.empty() && normalized.back() != '/')
++        normalized += '/';
++    if (normalized == this->overrideDir)
++        return;
++
++    this->freeSounds();
++    // play() reloads on demand; call resume() afterwards when the player was
++    // never started (no qlaunch BFSAR, only custom sounds)
++    this->overrideDir = normalized;
++}
++
++bool SwitchAudioPlayer::loadOverride(enum Sound sound)
++{
++    if (this->overrideDir.empty() || OVERRIDE_NAMES[sound][0] == '\0')
++        return false;
++    std::string path = this->overrideDir + OVERRIDE_NAMES[sound] + ".wav";
++    PLSR_PlayerSoundId id = loadWavSound(path);
++    if (id == PLSR_PLAYER_INVALID_SOUND)
++        return false;
++    this->sounds[sound] = id;
++    return true;
+ }
+ 
+ bool SwitchAudioPlayer::load(enum Sound sound)
+@@ -125,6 +322,13 @@ bool SwitchAudioPlayer::load(enum Sound sound)
+     if (this->sounds[sound] != PLSR_PLAYER_INVALID_SOUND)
+         return true;
+ 
++    // Theme sound from the SD card first, then the built-in qlaunch one
++    if (this->loadOverride(sound))
++        return true;
++
++    if (!this->init)
++        return false;
++
+     std::string soundName = SOUNDS_MAP[sound];
+ 
+     if (soundName.empty())
+diff --git a/library/lib/platforms/switch/switch_input.cpp b/library/lib/platforms/switch/switch_input.cpp
+index 890458bb..49882c54 100644
+--- a/library/lib/platforms/switch/switch_input.cpp
++++ b/library/lib/platforms/switch/switch_input.cpp
+@@ -176,11 +176,28 @@ void SwitchInputManager::updateUnifiedControllerState(ControllerState* state)
+     for (size_t i      = 0; i < _AXES_MAX; i++)
+         state->axes[i] = 0;
+ 
+-    auto connected = getControllersConnectedCount();
+-    for (int i = 0; i < connected; i++)
++    // Switch Home: le o portatil e todos os slots, sem parar no primeiro vazio
++    // (getControllersConnectedCount para nele). Ao acordar, ou quando o controle
++    // virtual do sys-botbase sai, o controle pode estar no slot 2+ com o 1 vazio,
++    // e os botoes dele eram ignorados.
++    padUpdate(&this->padStateHandheld);
++    for (int i = -1; i < GAMEPADS_MAX; i++)
+     {
++        PadState* pad = i < 0 ? &this->padStateHandheld : &this->padsState[i];
++        if (i < 0 ? !pad->active_handheld : false)
++            continue;
+         ControllerState localState;
+-        updateControllerState(&localState, i);
++        updateControllerStateInner(&localState, pad); // faz o padUpdate
++        if (i >= 0)
++        {
++            if (pad->style_set == 0)
++                continue;
++            if (padsStyleSet[i] != pad->style_set)
++            {
++                padsStyleSet[i] = pad->style_set;
++                clearVibration(i);
++            }
++        }
+         for (size_t j = 0; j < _BUTTON_MAX; j++)
+             state->buttons[j] |= localState.buttons[j];
+ 
+diff --git a/library/lib/platforms/switch/switch_platform.cpp b/library/lib/platforms/switch/switch_platform.cpp
+index 8525abb8..3201460b 100644
+--- a/library/lib/platforms/switch/switch_platform.cpp
++++ b/library/lib/platforms/switch/switch_platform.cpp
+@@ -250,8 +250,14 @@ std::string SwitchPlatform::getName()
+     return "Switch";
+ }
+ 
++// Switch Home: o HOME (System Applet) troca o appletMainLoop por um laco proprio
++// que trata as mensagens do sistema e para de desenhar em segundo plano.
++extern "C" bool (*brls_switch_main_loop_hook)(void) = nullptr;
++
+ bool SwitchPlatform::mainLoopIteration()
+ {
++    if (brls_switch_main_loop_hook)
++        return brls_switch_main_loop_hook();
+     return appletMainLoop();
+ }
+ 
+diff --git a/library/lib/platforms/switch/switch_wrapper.c b/library/lib/platforms/switch/switch_wrapper.c
+index 83e154e8..d7e230ef 100644
+--- a/library/lib/platforms/switch/switch_wrapper.c
++++ b/library/lib/platforms/switch/switch_wrapper.c
+@@ -54,7 +54,10 @@ void userAppInit()
+     setsysInitialize();
+     setInitialize();
+     psmInitialize();
+-    nifmInitialize(NifmServiceType_User);
++    // Switch Home roda como HOME (System Applet): a sessao nifm de sistema e a
++    // que o teste de rede do OTA usou com sucesso; User fica de reserva.
++    if (at == AppletType_Application || R_FAILED(nifmInitialize(NifmServiceType_System)))
++        nifmInitialize(NifmServiceType_User);
+     lblInitialize();
+ }
+ 
 diff --git a/library/lib/views/h_scrolling_frame.cpp b/library/lib/views/h_scrolling_frame.cpp
-index b42b5040..06fc1df1 100644
+index b42b5040..9ef7fb02 100644
 --- a/library/lib/views/h_scrolling_frame.cpp
 +++ b/library/lib/views/h_scrolling_frame.cpp
-@@ -546,8 +546,16 @@ bool HScrollingFrame::updateScrolling(bool animated)
+@@ -153,6 +153,9 @@ void HScrollingFrame::naturalScrollingBehaviour()
+     if (behavior != ScrollingBehavior::NATURAL)
+         return;
+ 
++    if (!Application::getCurrentFocus())
++        return;
++
+     if (focused || childFocused)
+     {
+         // If current focus view is outside scrolling bounds,
+@@ -546,8 +549,16 @@ bool HScrollingFrame::updateScrolling(bool animated)
          parent = parent->getParent();
      }
  
@@ -50,3 +623,49 @@ index b42b5040..06fc1df1 100644
  
      float contentWidth = this->getContentWidth();
      float rightLimit   = contentWidth - this->getScrollingAreaWidth();
+diff --git a/library/lib/views/scrolling_frame.cpp b/library/lib/views/scrolling_frame.cpp
+index 6dd29f15..7d72a087 100644
+--- a/library/lib/views/scrolling_frame.cpp
++++ b/library/lib/views/scrolling_frame.cpp
+@@ -153,6 +153,9 @@ void ScrollingFrame::naturalScrollingBehaviour()
+     if (behavior != ScrollingBehavior::NATURAL || Application::getInputType() == InputType::TOUCH)
+         return;
+ 
++    if (!Application::getCurrentFocus())
++        return;
++
+     if (focused || childFocused)
+     {
+         // If current focus view is outside scrolling bounds,
+@@ -363,7 +366,12 @@ void ScrollingFrame::prebakeScrolling()
+ void ScrollingFrame::startScrolling(bool animated, float newScroll)
+ {
+     if (newScroll == this->contentOffsetY)
++    {
++        // Switch Home: o item ja esta visivel na posicao atual (talvez no meio de
++        // uma animacao): para aqui, senao ela segue para o alvo antigo.
++        this->contentOffsetY.stop();
+         return;
++    }
+ 
+     if (animated)
+     {
+@@ -545,8 +553,16 @@ bool ScrollingFrame::updateScrolling(bool animated)
+         parent = parent->getParent();
+     }
+ 
+-    int currentSelectionMiddleOnScreen = localY + itemHeight / 2;
+-    float newScroll                    = currentSelectionMiddleOnScreen - this->getHeight() / 2;
++    // Switch Home: em vez de centralizar, rola so o necessario para manter
++    // o item selecionado visivel (com margem), como na fileira horizontal.
++    const float margin = 24.0f;
++    float itemTop      = localY;
++    float itemBottom   = localY + itemHeight;
++    float newScroll    = this->contentOffsetY;
++    if (itemTop - margin < newScroll)
++        newScroll = itemTop - margin;
++    else if (itemBottom + margin > newScroll + this->getHeight())
++        newScroll = itemBottom + margin - this->getHeight();
+ 
+     float contentHeight = this->getContentHeight();
+     float bottomLimit   = contentHeight - this->getScrollingAreaHeight();

@@ -9,3 +9,4 @@ romfs/
 *.npdm
 *.map
 *.log
+build-font/

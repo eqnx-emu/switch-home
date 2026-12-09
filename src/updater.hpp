@@ -30,8 +30,24 @@ struct Release
     std::string version;   // sem o "v" (ex.: 0.4.0)
     std::string exefsUrl;
     std::string romfsUrl;
+    long long exefsSize = -1;   // "size" do asset (-1 = desconhecido)
+    long long romfsSize = -1;
+    std::string exefsSha256;    // "digest" do asset sem o "sha256:" (vazio = sem conferencia)
+    std::string romfsSha256;
     std::string error;
 };
+
+// Monta o romfs da HOME instalada (romfs.bin, ou romfs.bin.bak se o principal
+// faltar/estiver ruim). So faz sentido rodando como NSO.
+bool mountInstalledRomfs();
+
+// No boot: se o OTA caiu entre a troca do romfs e a do exefs (exefs.nsp.part
+// sobrou e romfs.bin.part nao), devolve o romfs antigo para nao misturar versoes.
+void recoverInterruptedInstall();
+
+// true enquanto o OTA esta com o romfs desmontado (renames em andamento).
+// Quem le romfs:/ em outra thread (carregador de homebrew) deve esperar.
+bool romfsSwapping();
 
 // Versao em execucao (definida no CMake).
 inline const char* currentVersion() { return SWITCH_HOME_VERSION; }
@@ -43,7 +59,8 @@ bool isNewer(const std::string& a, const std::string& b);
 Release fetchLatest();
 
 // Baixa os dois arquivos, confere e troca os instalados. progress recebe 0-100.
-// Retorna "" em caso de sucesso, ou a mensagem de erro (nada e trocado se o download falhar).
+// Retorna "" em caso de sucesso, ou a mensagem de erro. Em qualquer erro os
+// arquivos instalados voltam ao estado anterior e o romfs fica montado de novo.
 std::string install(const Release& release, const std::function<void(int)>& progress);
 
 } // namespace updater
