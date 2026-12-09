@@ -255,12 +255,10 @@ brls::View* SettingsActivity::createContentView()
     band->setJustifyContent(brls::JustifyContent::FLEX_END);
     auto hint = [band](const std::string& key, const std::string& text, bool first)
     {
-        auto* icon = new ButtonIcon(key);
-        icon->setMarginLeft(first ? 0 : 28);
-        band->addView(icon);
         auto* label = makeLabel(text, TEXT_BOLD, 19, INK);
-        label->setMarginLeft(10);
-        band->addView(label);
+        auto* item  = touchHint(key, label, 10);
+        item->setMarginLeft(first ? 0 : 28);
+        band->addView(item);
     };
     hint("A", "Alterar", true);
     hint("B", "Voltar", false);

@@ -426,12 +426,10 @@ void HomeActivity::openQuickPanel()
     hints->setAlignItems(brls::AlignItems::CENTER);
     auto hint = [hints](const std::string& key, const std::string& text, bool first)
     {
-        auto* icon = new ButtonIcon(key);
-        icon->setMarginLeft(first ? 0 : 20);
-        hints->addView(icon);
         auto* label = makeLabel(text, TEXT_BOLD, 16, INK);
-        label->setMarginLeft(8);
-        hints->addView(label);
+        auto* item  = touchHint(key, label, 8);
+        item->setMarginLeft(first ? 0 : 20);
+        hints->addView(item);
     };
     hint("A", "Usar", true);
     hint("<>", "Ajustar", false);

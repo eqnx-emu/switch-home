@@ -1300,19 +1300,42 @@ brls::Box* HomeActivity::makeHint(const std::string& key, const std::string& tex
     auto* hint = new brls::Box(brls::Axis::ROW);
     hint->setAlignItems(brls::AlignItems::CENTER);
     hint->setMarginRight(30);
-    // "L R" vira dois icones lado a lado.
+    // "L R" vira dois icones lado a lado; cada um e tocavel (L e R fazem coisas
+    // diferentes). Com um botao so, a dica inteira (icone + texto) e tocavel.
+    std::vector<std::string> keys;
     size_t start = 0;
     while (start < key.size())
     {
         size_t end = key.find(' ', start);
         if (end == std::string::npos)
             end = key.size();
-        auto* icon = new ButtonIcon(key.substr(start, end - start));
-        if (start > 0)
-            icon->setMarginLeft(6);
-        hint->addView(icon);
+        keys.push_back(key.substr(start, end - start));
         start = end + 1;
     }
+    for (size_t i = 0; i < keys.size(); i++)
+    {
+        auto* icon = new ButtonIcon(keys[i]);
+        int button = hintButton(keys[i]);
+        if (keys.size() > 1 && button >= 0)
+        {
+            // ButtonIcon e uma View nao focavel (o hitTest ignora); a Box recebe o toque.
+            auto* hit = new brls::Box(brls::Axis::ROW);
+            hit->setAlignItems(brls::AlignItems::CENTER);
+            if (i > 0)
+                hit->setMarginLeft(6);
+            hit->addView(icon);
+            hit->addGestureRecognizer(hintTap(button));
+            hint->addView(hit);
+        }
+        else
+        {
+            if (i > 0)
+                icon->setMarginLeft(6);
+            hint->addView(icon);
+        }
+    }
+    if (keys.size() == 1 && hintButton(keys[0]) >= 0)
+        hint->addGestureRecognizer(hintTap(hintButton(keys[0])));
     auto* label = makeLabel(text, TEXT, 20, INK);
     label->setMarginLeft(9);
     hint->addView(label);

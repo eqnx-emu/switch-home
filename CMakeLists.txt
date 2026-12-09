@@ -15,7 +15,7 @@ project(SwitchHome C CXX)
 
 set(APP_NAME "Switch Home")
 set(APP_AUTHOR "Switch Home")
-set(APP_VERSION "0.3.1" CACHE STRING "Versao (o CI passa a da tag)")
+set(APP_VERSION "0.3.2" CACHE STRING "Versao (o CI passa a da tag)")
 set(APP_TITLEID "0x0100000000001000")   # HOME oficial (qlaunch)
 
 # Headers do portlibs (ex.: glm, usado pelo renderer deko3d do borealis).

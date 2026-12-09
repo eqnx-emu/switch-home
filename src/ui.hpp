@@ -302,6 +302,79 @@ class ButtonIcon : public brls::View
     std::string key;
 };
 
+// Botao do controle de cada icone das dicas; -1 se nao for um botao.
+inline int hintButton(const std::string& key)
+{
+    if (key == "A") return brls::BUTTON_A;
+    if (key == "B") return brls::BUTTON_B;
+    if (key == "X") return brls::BUTTON_X;
+    if (key == "Y") return brls::BUTTON_Y;
+    if (key == "+") return brls::BUTTON_START;
+    if (key == "-") return brls::BUTTON_BACK;
+    if (key == "L") return brls::BUTTON_LB;
+    if (key == "R") return brls::BUTTON_RB;
+    if (key == "ZL") return brls::BUTTON_LT;
+    if (key == "ZR") return brls::BUTTON_RT;
+    return -1;
+}
+
+// Toque numa dica = apertar o botao: roda a acao da view focada ou de um pai, como
+// o borealis faz no controle, mas sem o "primeiro A so troca o modo de entrada".
+inline void pressHintButton(int button)
+{
+    // Em transicao (fade de push/pop) o toque ainda chega na tela que sai, mas o
+    // foco ja e da de baixo: o controle fica bloqueado nessa hora, o toque tambem.
+    if (brls::Application::isInputBlocks())
+        return;
+    auto stack = brls::Application::getActivitiesStack();
+    if (stack.empty())
+        return;
+    brls::View* view = brls::Application::getCurrentFocus();
+    if (!view || view->getParentActivity() != stack.back())
+        view = stack.back()->getContentView();
+    while (view)
+    {
+        for (auto& action : view->getActions())
+        {
+            if (action->getType() != brls::ACTION_GAMEPAD || action->getButton() != button || !action->isAvailable())
+                continue;
+            if (action->getActionListener()(view))
+            {
+                brls::Application::getAudioPlayer()->play(action->getSound());
+                return;
+            }
+        }
+        view = view->getParent();
+    }
+}
+
+// Tap que aperta o botao. Sem foco nem pulso; a acao roda depois do toque (sync),
+// porque ela pode fechar a tela da propria dica no meio do processamento do toque.
+inline brls::TapGestureRecognizer* hintTap(int button)
+{
+    return new brls::TapGestureRecognizer(
+        [button](brls::TapGestureStatus status, brls::Sound*)
+        {
+            if (status.state == brls::GestureState::END)
+                brls::sync([button] { pressHintButton(button); });
+        });
+}
+
+// Dica de rodape tocavel: icone + texto numa Box (o hitTest so acha Box ou view
+// focavel); tocar aperta o botao. Teclas sem botao ("<>") ficam so como dica.
+inline brls::Box* touchHint(const std::string& key, brls::Label* label, float gap)
+{
+    auto* box = new brls::Box(brls::Axis::ROW);
+    box->setAlignItems(brls::AlignItems::CENTER);
+    box->addView(new ButtonIcon(key));
+    label->setMarginLeft(gap);
+    box->addView(label);
+    int button = hintButton(key);
+    if (button >= 0)
+        box->addGestureRecognizer(hintTap(button));
+    return box;
+}
+
 // Icone de traco dos atalhos da aba Sistema, desenhado em codigo (grade 24x24 escalada).
 class TileIcon : public brls::View
 {
