@@ -1,0 +1,52 @@
+diff --git a/library/lib/core/application.cpp b/library/lib/core/application.cpp
+index 48832710..1c6fd3fe 100644
+--- a/library/lib/core/application.cpp
++++ b/library/lib/core/application.cpp
+@@ -66,8 +66,8 @@
+ #include <set>
+ #include <thread>
+ 
+-#define BUTTOM_REPEAT_TRIGGER 250000 // 250ms
+-#define BUTTON_REPEAT_DELAY   100000 // 100 ms
++#define BUTTOM_REPEAT_TRIGGER 400000 // 400ms (Switch Home: toque curto = um passo)
++#define BUTTON_REPEAT_DELAY   120000 // 120 ms
+ 
+ namespace brls
+ {
+@@ -424,7 +424,13 @@ void Application::processInput()
+                 controllerState.repeatingButtonStop[i] = cpuTime + BUTTOM_REPEAT_TRIGGER;
+ 
+             if (!oldControllerState.buttons[i] || repeating)
++            {
+                 Application::onControllerButtonPressed((enum ControllerButton)i, repeating);
++                // Switch Home: conta a espera depois de tratar o botao. Se o quadro demorou
++                // (troca de capa, rolagem), um toque curto nao vira repeticao.
++                Time after = getCPUTimeUsec();
++                controllerState.repeatingButtonStop[i] = after + (repeating ? BUTTON_REPEAT_DELAY : BUTTOM_REPEAT_TRIGGER);
++            }
+         } else {
+             controllerState.repeatingButtonStop[i] = 0;
+         }
+diff --git a/library/lib/views/h_scrolling_frame.cpp b/library/lib/views/h_scrolling_frame.cpp
+index b42b5040..06fc1df1 100644
+--- a/library/lib/views/h_scrolling_frame.cpp
++++ b/library/lib/views/h_scrolling_frame.cpp
+@@ -546,8 +546,16 @@ bool HScrollingFrame::updateScrolling(bool animated)
+         parent = parent->getParent();
+     }
+ 
+-    int currentSelectionMiddleOnScreen = localX + focusedView->getWidth() / 2;
+-    float newScroll                    = currentSelectionMiddleOnScreen - this->getWidth() / 2;
++    // Switch Home: em vez de centralizar, rola so o necessario para manter
++    // o item selecionado visivel (com margem), como a HOME original.
++    const float margin = 96.0f;
++    float itemLeft     = localX;
++    float itemRight    = localX + focusedView->getWidth();
++    float newScroll    = this->contentOffsetX;
++    if (itemLeft - margin < newScroll)
++        newScroll = itemLeft - margin;
++    else if (itemRight + margin > newScroll + this->getWidth())
++        newScroll = itemRight + margin - this->getWidth();
+ 
+     float contentWidth = this->getContentWidth();
+     float rightLimit   = contentWidth - this->getScrollingAreaWidth();

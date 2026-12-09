@@ -1,0 +1,56 @@
+name: Release
+
+# Ao publicar uma tag vX.Y.Z: compila e cria o Release com os arquivos que o
+# OTA do Switch Home baixa (exefs.nsp + romfs.bin) e um .zip para a 1a instalacao.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build
+        shell: bash
+        run: |
+          git config --global --add safe.directory '*'
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION="0.0.0-dev"; fi
+          cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" -DAPP_VERSION="$VERSION"
+          cmake --build build --target release -j"$(nproc)"
+
+      - name: Pacote para o cartao SD
+        shell: bash
+        run: |
+          mkdir -p sd/atmosphere/contents/0100000000001000 sd/switch/switch-home
+          cp build/exefs.nsp sd/atmosphere/contents/0100000000001000/exefs.nsp
+          cp build/romfs.bin sd/switch/switch-home/romfs.bin
+          cd sd && cmake -E tar cf ../switch-home-sd.zip --format=zip atmosphere switch
+
+      - name: Artefatos
+        uses: actions/upload-artifact@v4
+        with:
+          name: switch-home
+          path: |
+            build/exefs.nsp
+            build/romfs.bin
+            switch-home-sd.zip
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            build/exefs.nsp
+            build/romfs.bin
+            switch-home-sd.zip

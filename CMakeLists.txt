@@ -15,19 +15,35 @@ project(SwitchHome C CXX)
 
 set(APP_NAME "Switch Home")
 set(APP_AUTHOR "Switch Home")
-set(APP_VERSION "0.1.0")
+set(APP_VERSION "0.3.0" CACHE STRING "Versao (o CI passa a da tag)")
 set(APP_TITLEID "0x0100000000001000")   # HOME oficial (qlaunch)
 
 # Headers do portlibs (ex.: glm, usado pelo renderer deko3d do borealis).
 include_directories(SYSTEM $ENV{DEVKITPRO}/portlibs/switch/include)
 
+# borealis (UI). Mesmo fork e commit que o Equinox usa, mais os ajustes do
+# Switch Home em patches/ (aplicados uma vez; o submodulo nao e alterado no git).
+set(BRLS_PATCH ${CMAKE_SOURCE_DIR}/patches/borealis-switch-home.patch)
+execute_process(COMMAND git apply --check --reverse --ignore-whitespace ${BRLS_PATCH}
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/extern/borealis
+    RESULT_VARIABLE BRLS_PATCHED OUTPUT_QUIET ERROR_QUIET)
+if(NOT BRLS_PATCHED EQUAL 0)
+    execute_process(COMMAND git apply --ignore-whitespace --whitespace=nowarn ${BRLS_PATCH}
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/extern/borealis
+        RESULT_VARIABLE BRLS_APPLY)
+    if(NOT BRLS_APPLY EQUAL 0)
+        message(FATAL_ERROR "Nao foi possivel aplicar ${BRLS_PATCH}")
+    endif()
+    message(STATUS "Patch do borealis aplicado")
+endif()
 # borealis (UI). Mesmo fork e commit que o Equinox usa.
 add_subdirectory(extern/borealis/library)
 
-add_executable(switch-home src/main.cpp src/home_activity.cpp)
+add_executable(switch-home src/main.cpp src/home_activity.cpp src/updater.cpp)
+target_compile_definitions(switch-home PRIVATE SWITCH_HOME_VERSION="${APP_VERSION}")
 set_target_properties(switch-home PROPERTIES CXX_STANDARD 20)
 target_include_directories(switch-home PRIVATE src)
-target_link_libraries(switch-home borealis)
+target_link_libraries(switch-home borealis curl z)
 
 # ---------------------------------------------------------------------------
 # romfs: recursos do borealis + os do projeto (romfs-src/). Gerado em build/.
@@ -77,6 +93,7 @@ add_custom_target(switch-home.nro
     DEPENDS switch-home shaders ${CMAKE_BINARY_DIR}/switch-home.nacp
     COMMAND ${NX_ELF2NRO_EXE} $<TARGET_FILE:switch-home> ${CMAKE_BINARY_DIR}/switch-home.nro
             --nacp=${CMAKE_BINARY_DIR}/switch-home.nacp
+            --icon=${CMAKE_SOURCE_DIR}/config/icon.jpg
             --romfsdir=${ROMFS_DIR}
     COMMENT "Gerando switch-home.nro")
 
@@ -95,3 +112,16 @@ add_custom_target(exefs.nsp
     COMMENT "Gerando exefs.nsp (qlaunch)")
 
 add_dependencies(switch-home.nro romfs)
+
+# ---------------------------------------------------------------------------
+# romfs.bin: os mesmos recursos do .nro, para o HOME instalado (exefs.nsp).
+# Vai em sdmc:/switch/switch-home/romfs.bin (o OTA atualiza os dois juntos).
+# ---------------------------------------------------------------------------
+find_program(NX_BUILD_ROMFS_EXE NAMES build_romfs HINTS "$ENV{DEVKITPRO}/tools/bin")
+add_custom_target(romfs.bin
+    DEPENDS shaders
+    COMMAND ${NX_BUILD_ROMFS_EXE} ${ROMFS_DIR} ${CMAKE_BINARY_DIR}/romfs.bin
+    COMMENT "Gerando romfs.bin")
+
+# Pacote do Release: exefs.nsp + romfs.bin.
+add_custom_target(release DEPENDS exefs.nsp romfs.bin)
