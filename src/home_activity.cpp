@@ -12,14 +12,63 @@
 #include <functional>
 #include <sys/stat.h>
 #include <switch.h>
+#include <switch/applets/album_la.h>
+#include <switch/applets/hid_la.h>
+#include <switch/applets/psel.h>
 
 namespace
 {
 
-const NVGcolor CREAM = nvgRGB(0xf4, 0xf0, 0xe6);
-const NVGcolor INK   = nvgRGB(0x1d, 0x1a, 0x14);
-const NVGcolor MUTED = nvgRGB(0x8a, 0x85, 0x77);
-const NVGcolor BAND  = nvgRGB(0xd9, 0xd1, 0xbd);
+// Paleta do tema atual. Trocada por applyTheme() antes da tela ser montada.
+NVGcolor CREAM;
+NVGcolor INK;
+NVGcolor MUTED;
+NVGcolor BAND;
+NVGcolor SURFACE;
+
+void applyTheme(bool dark)
+{
+    if (dark)
+    {
+        CREAM   = nvgRGB(0x0a, 0x09, 0x10);
+        INK     = nvgRGB(0xf4, 0xf0, 0xe6);
+        MUTED   = nvgRGB(0x8a, 0x85, 0x90);
+        BAND    = nvgRGB(0x1b, 0x19, 0x24);
+        SURFACE = nvgRGB(0x24, 0x21, 0x2e);
+    }
+    else
+    {
+        CREAM   = nvgRGB(0xf4, 0xf0, 0xe6);
+        INK     = nvgRGB(0x1d, 0x1a, 0x14);
+        MUTED   = nvgRGB(0x8a, 0x85, 0x77);
+        BAND    = nvgRGB(0xd9, 0xd1, 0xbd);
+        SURFACE = nvgRGB(0xe6, 0xdf, 0xcc);
+    }
+}
+
+const char* THEME_FILE = "sdmc:/switch/switch-home/theme.txt";
+
+bool readDarkTheme()
+{
+    FILE* file = std::fopen(THEME_FILE, "r");
+    if (!file)
+        return false;
+    char buffer[16] = {};
+    size_t read     = std::fread(buffer, 1, sizeof buffer - 1, file);
+    std::fclose(file);
+    std::string value(buffer, read);
+    return value.find("dark") != std::string::npos;
+}
+
+void writeDarkTheme(bool dark)
+{
+    ::mkdir("sdmc:/switch/switch-home", 0777);
+    FILE* file = std::fopen(THEME_FILE, "w");
+    if (!file)
+        return;
+    std::fputs(dark ? "dark\n" : "light\n", file);
+    std::fclose(file);
+}
 
 const std::string DISPLAY      = "switch-home/display";
 const std::string DISPLAY_BOLD = "switch-home/display-bold";
@@ -92,10 +141,28 @@ NVGcolor colorFor(uint64_t id)
 
 } // namespace
 
+HomeActivity::HomeActivity()
+{
+    darkTheme = readDarkTheme();
+    applyTheme(darkTheme);
+
+#ifdef __SWITCH__
+    if (R_SUCCEEDED(psmInitialize()))
+        psmReady = true;
+#endif
+}
+
+HomeActivity::~HomeActivity()
+{
+    if (psmReady)
+        psmExit();
+}
+
 brls::View* HomeActivity::createContentView()
 {
     loadGames();
     loadHomebrews();
+    loadProfile();
 
     auto* root = new brls::Box(brls::Axis::COLUMN);
     root->setBackgroundColor(CREAM);
@@ -113,9 +180,49 @@ brls::View* HomeActivity::createContentView()
     nav->setMarginTop(14);
     nav->addView(makeNavItem("JOGOS", Tab::Games));
     nav->addView(makeNavItem("HOMEBREWS", Tab::Homebrews));
+    nav->addView(makeNavItem("SISTEMA", Tab::System));
     headerLeft->addView(nav);
     header->addView(headerLeft);
     header->addView(new brls::Padding());
+
+    // Perfil do usuario atual + bateria.
+    auto* profileBox = new brls::Box(brls::Axis::ROW);
+    profileBox->setAlignItems(brls::AlignItems::CENTER);
+    profileBox->setMarginRight(30);
+
+    auto* avatarBox = new brls::Box(brls::Axis::COLUMN);
+    avatarBox->setDimensions(42, 42);
+    avatarBox->setCornerRadius(21);
+    avatarBox->setClipsToBounds(true);
+    avatarBox->setBackgroundColor(colorFor(std::hash<std::string> {}(profileName)));
+    avatarBox->setAlignItems(brls::AlignItems::CENTER);
+    avatarBox->setJustifyContent(brls::JustifyContent::CENTER);
+    avatarMono = makeLabel(profileName.empty() ? "?" : initials(profileName), DISPLAY_BOLD, 18,
+        nvgRGBA(255, 255, 255, 230));
+    avatarMono->setHorizontalAlign(brls::HorizontalAlign::CENTER);
+    avatarBox->addView(avatarMono);
+    avatarImage = new brls::Image();
+    avatarImage->setDimensions(42, 42);
+    avatarImage->setScalingType(brls::ImageScalingType::FILL);
+    avatarImage->setVisibility(brls::Visibility::GONE);
+    avatarBox->addView(avatarImage);
+    profileBox->addView(avatarBox);
+
+    auto* profileText = new brls::Box(brls::Axis::COLUMN);
+    profileText->setMarginLeft(10);
+    profileLabel = makeLabel(profileName.empty() ? "Usuario" : profileName, TEXT_BOLD, 16, INK);
+    batteryLabel = makeLabel("", TEXT, 12, MUTED);
+    batteryLabel->setMarginTop(3);
+    profileText->addView(profileLabel);
+    profileText->addView(batteryLabel);
+    profileBox->addView(profileText);
+    header->addView(profileBox);
+
+    if (!avatar.empty())
+    {
+        avatarImage->setImageFromMem(avatar.data(), (int)avatar.size());
+        avatarImage->setVisibility(brls::Visibility::VISIBLE);
+    }
 
     auto* clockBox = new brls::Box(brls::Axis::COLUMN);
     clockBox->setAlignItems(brls::AlignItems::FLEX_END);
@@ -135,7 +242,7 @@ brls::View* HomeActivity::createContentView()
     rule->setMarginTop(18);
     rule->setMarginLeft(64);
     rule->setMarginRight(64);
-    rule->setBackgroundColor(nvgRGBA(29, 26, 20, 36));
+    rule->setBackgroundColor(nvgRGBAf(INK.r, INK.g, INK.b, 0.14f));
     root->addView(rule);
 
     // ---------------------------------------------------------------- destaque
@@ -143,6 +250,7 @@ brls::View* HomeActivity::createContentView()
     middle->setGrow(1);
     middle->setPadding(24, 64, 0, 64);
     middle->setAlignItems(brls::AlignItems::FLEX_START);
+    heroSection = middle;
 
     auto* heroText = new brls::Box(brls::Axis::COLUMN);
     heroText->setGrow(1);
@@ -187,6 +295,11 @@ brls::View* HomeActivity::createContentView()
     rowBox->setAlignItems(brls::AlignItems::CENTER);
     scroll->setContentView(rowBox);
     root->addView(scroll);
+    rowScroll = scroll;
+
+    // ---------------------------------------------------------------- aba sistema
+    buildSystemTab();
+    root->addView(systemBox);
 
     // --------------------------------------------------------------- faixa dicas
     auto* hints = new brls::Box(brls::Axis::ROW);
@@ -200,26 +313,40 @@ brls::View* HomeActivity::createContentView()
     hintsLeft->setAlignItems(brls::AlignItems::CENTER);
     hintsLeft->addView(makeHint("A", "Abrir"));
     hintsLeft->addView(makeHint("L/R", "Trocar aba"));
+    hintsLeft->addView(makeHint("Y", "Sistema"));
 
     auto* hintsRight = new brls::Box(brls::Axis::ROW);
     hintsRight->setAlignItems(brls::AlignItems::CENTER);
-    hintsRight->addView(makeLabel("Switch Home 0.2", TEXT_BOLD, 14, MUTED));
+    hintsRight->addView(makeLabel("Switch Home 0.3", TEXT_BOLD, 14, MUTED));
 
     hints->addView(hintsLeft);
     hints->addView(hintsRight);
     root->addView(hints);
 
-    // Troca de aba pelos botoes L/R.
-    root->registerAction("Trocar aba", brls::BUTTON_LB,
+    auto cycleTab = [this](brls::View*)
+    {
+        if (currentTab == Tab::Games)
+            switchTab(Tab::Homebrews);
+        else if (currentTab == Tab::Homebrews)
+            switchTab(Tab::System);
+        else
+            switchTab(Tab::Games);
+        return true;
+    };
+    root->registerAction("Trocar aba", brls::BUTTON_LB, cycleTab);
+    root->registerAction("Trocar aba", brls::BUTTON_RB, cycleTab);
+    root->registerAction("Sistema", brls::BUTTON_Y,
         [this](brls::View*)
         {
-            switchTab(currentTab == Tab::Games ? Tab::Homebrews : Tab::Games);
+            switchTab(currentTab == Tab::System ? Tab::Games : Tab::System);
             return true;
         });
-    root->registerAction("Trocar aba", brls::BUTTON_RB,
+    root->registerAction("Voltar", brls::BUTTON_B,
         [this](brls::View*)
         {
-            switchTab(currentTab == Tab::Games ? Tab::Homebrews : Tab::Games);
+            if (currentTab != Tab::System)
+                return false;
+            switchTab(Tab::Games);
             return true;
         });
 
@@ -258,8 +385,10 @@ brls::Box* HomeActivity::makeNavItem(const std::string& text, Tab tab)
 
     if (tab == Tab::Games)
         navGamesItem = { wrap, label, underline };
-    else
+    else if (tab == Tab::Homebrews)
         navHomebrewsItem = { wrap, label, underline };
+    else
+        navSystemItem = { wrap, label, underline };
 
     return wrap;
 }
@@ -387,14 +516,31 @@ void HomeActivity::switchTab(Tab tab)
     brls::Application::giveFocus(nullptr);
     currentTab = tab;
 
-    if (navGamesItem.label)
-        navGamesItem.label->setTextColor(tab == Tab::Games ? INK : MUTED);
-    if (navGamesItem.underline)
-        navGamesItem.underline->setVisibility(tab == Tab::Games ? brls::Visibility::VISIBLE : brls::Visibility::INVISIBLE);
-    if (navHomebrewsItem.label)
-        navHomebrewsItem.label->setTextColor(tab == Tab::Homebrews ? INK : MUTED);
-    if (navHomebrewsItem.underline)
-        navHomebrewsItem.underline->setVisibility(tab == Tab::Homebrews ? brls::Visibility::VISIBLE : brls::Visibility::INVISIBLE);
+    auto setNav = [this](NavItem& item, bool active)
+    {
+        if (item.label)
+            item.label->setTextColor(active ? INK : MUTED);
+        if (item.underline)
+            item.underline->setVisibility(active ? brls::Visibility::VISIBLE : brls::Visibility::INVISIBLE);
+    };
+    setNav(navGamesItem, tab == Tab::Games);
+    setNav(navHomebrewsItem, tab == Tab::Homebrews);
+    setNav(navSystemItem, tab == Tab::System);
+
+    bool system = (tab == Tab::System);
+    if (heroSection)
+        heroSection->setVisibility(system ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+    if (rowScroll)
+        rowScroll->setVisibility(system ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+    if (systemBox)
+        systemBox->setVisibility(system ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+
+    if (system)
+    {
+        if (systemFirstRow)
+            brls::Application::giveFocus(systemFirstRow);
+        return;
+    }
 
     rebuildRow();
     brls::View* first = rowBox ? rowBox->getDefaultFocus() : nullptr;
@@ -585,4 +731,271 @@ void HomeActivity::updateClock()
     std::snprintf(dateText, sizeof dateText, "%s, %d de %s", weekdays[local.tm_wday], local.tm_mday, months[local.tm_mon]);
     if (dateLabel)
         dateLabel->setText(dateText);
+
+    if ((clockTick++ % 15) == 0)
+        updateBattery();
+}
+
+void HomeActivity::updateBattery()
+{
+    if (!batteryLabel)
+        return;
+
+#ifdef __SWITCH__
+    if (!psmReady)
+    {
+        batteryLabel->setText("");
+        return;
+    }
+    u32 percentage = 0;
+    if (R_FAILED(psmGetBatteryChargePercentage(&percentage)))
+    {
+        batteryLabel->setText("");
+        return;
+    }
+    PsmChargerType charger = PsmChargerType_Unconnected;
+    psmGetChargerType(&charger);
+    bool charging = charger != PsmChargerType_Unconnected;
+    char text[48];
+    std::snprintf(text, sizeof text, "%u%%%s", (unsigned)percentage, charging ? " carregando" : "");
+    batteryLabel->setText(text);
+#else
+    batteryLabel->setText("");
+#endif
+}
+
+void HomeActivity::loadProfile()
+{
+#ifdef __SWITCH__
+    Result rc = accountInitialize(AccountServiceType_System);
+    if (R_FAILED(rc))
+        rc = accountInitialize(AccountServiceType_Application);
+    if (R_FAILED(rc))
+        return;
+
+    AccountUid uid;
+    if (R_SUCCEEDED(accountGetLastOpenedUser(&uid)) && accountUidIsValid(&uid))
+    {
+        AccountProfile profile;
+        if (R_SUCCEEDED(accountGetProfile(&profile, uid)))
+        {
+            AccountProfileBase base = {};
+            AccountUserData data    = {};
+            if (R_SUCCEEDED(accountProfileGet(&profile, &data, &base)) && base.nickname[0] != '\0')
+                profileName = base.nickname;
+
+            u32 size = 0;
+            if (R_SUCCEEDED(accountProfileGetImageSize(&profile, &size)) && size > 0 && size < 512 * 1024)
+            {
+                avatar.resize(size);
+                u32 actual = 0;
+                if (R_SUCCEEDED(accountProfileLoadImage(&profile, avatar.data(), size, &actual)))
+                    avatar.resize(actual);
+                else
+                    avatar.clear();
+            }
+            accountProfileClose(&profile);
+        }
+    }
+    accountExit();
+#endif
+}
+
+// ---------------------------------------------------------------- aba sistema
+
+brls::Box* HomeActivity::makeActionRow(const std::string& title, const std::string& value,
+    std::function<void()> action, bool focusable, brls::Label** valueOut)
+{
+    auto* row = new brls::Box(brls::Axis::ROW);
+    row->setHeight(62);
+    row->setPadding(0, 20, 0, 20);
+    row->setMarginBottom(10);
+    row->setCornerRadius(10);
+    row->setBackgroundColor(SURFACE);
+    row->setAlignItems(brls::AlignItems::CENTER);
+    row->setFocusable(focusable);
+    if (focusable)
+    {
+        row->setHighlightPadding(4);
+        row->setHighlightCornerRadius(12);
+    }
+
+    row->addView(makeLabel(title, TEXT_BOLD, 18, INK));
+    row->addView(new brls::Padding());
+    auto* valueLabel = makeLabel(value, TEXT, 14, MUTED);
+    valueLabel->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
+    row->addView(valueLabel);
+    if (valueOut)
+        *valueOut = valueLabel;
+
+    if (action)
+        row->registerClickAction(
+            [action](brls::View*)
+            {
+                action();
+                return true;
+            });
+
+    return row;
+}
+
+void HomeActivity::buildSystemTab()
+{
+    systemBox = new brls::Box(brls::Axis::COLUMN);
+    systemBox->setGrow(1);
+    systemBox->setPadding(24, 64, 16, 64);
+    systemBox->setVisibility(brls::Visibility::GONE);
+
+    auto* heading = makeLabel("SISTEMA", DISPLAY_BOLD, 34, INK);
+    heading->setMarginBottom(14);
+    systemBox->addView(heading);
+
+    auto add = [this](brls::Box* row)
+    {
+        systemBox->addView(row);
+        if (!systemFirstRow && row->isFocusable())
+            systemFirstRow = row;
+    };
+
+    add(makeActionRow("Album", "capturas de tela e video", [this] { openAlbum(); }, true));
+    add(makeActionRow("Controles", "conexao e grips", [this] { openControllers(); }, true));
+    add(makeActionRow("Trocar usuario", profileName.empty() ? "selecionar perfil" : profileName,
+        [this] { openUserSelector(); }, true));
+    add(makeActionRow("Tema", darkTheme ? "Escuro" : "Claro", [this] { toggleTheme(); }, true, &themeValue));
+    add(makeActionRow("Encerrar jogo aberto", "fecha o app em segundo plano", [this] { closeRunningApp(); }, true));
+    add(makeActionRow("Dormir", "pausa o console", [this] { doSleep(); }, true));
+    add(makeActionRow("Reiniciar", "pede confirmacao", [this] { confirmPower(true); }, true));
+    add(makeActionRow("Desligar", "pede confirmacao", [this] { confirmPower(false); }, true));
+
+    std::string console = "Switch";
+#ifdef __SWITCH__
+    if (R_SUCCEEDED(setInitialize()))
+    {
+        SetSysFirmwareVersion firmware = {};
+        if (R_SUCCEEDED(setsysGetFirmwareVersion(&firmware)))
+            console = std::string("Atmosphere ") + firmware.display_version;
+
+        SetSysDeviceNickName nickname = {};
+        if (R_SUCCEEDED(setGetDeviceNickname(&nickname)) && nickname.nickname[0] != '\0')
+            console += std::string(" - ") + nickname.nickname;
+
+        SetSysSerialNumber serial = {};
+        if (R_SUCCEEDED(setsysGetSerialNumber(&serial)) && serial.number[0] != '\0')
+            console += std::string(" (") + serial.number + ")";
+        setExit();
+    }
+#endif
+    add(makeActionRow("Console", console, nullptr, false));
+}
+
+void HomeActivity::openAlbum()
+{
+    Result rc = albumLaShowAllAlbumFilesForHomeMenu();
+    if (R_FAILED(rc))
+        brls::Application::notify("Album indisponivel agora");
+}
+
+void HomeActivity::openControllers()
+{
+    HidLaControllerSupportArg arg;
+    hidLaCreateControllerSupportArg(&arg);
+    HidLaControllerSupportResultInfo info = {};
+    Result rc = hidLaShowControllerSupportForSystem(&info, &arg, false);
+    if (R_FAILED(rc))
+        brls::Application::notify("Controles indisponiveis agora");
+}
+
+void HomeActivity::openUserSelector()
+{
+    PselUserSelectionSettings settings    = {};
+    PselUserSelectionSettingsForSystemService systemSettings = {};
+    AccountUid selected = {};
+    Result rc = pselShowUserSelectorForLauncher(&selected, &settings, 0);
+    if (R_FAILED(rc))
+    {
+        brls::Application::notify("Selecao de usuario indisponivel agora");
+        return;
+    }
+
+    loadProfile();
+    if (profileLabel)
+        profileLabel->setText(profileName.empty() ? "Usuario" : profileName);
+    if (avatarImage && !avatar.empty())
+    {
+        avatarImage->setImageFromMem(avatar.data(), (int)avatar.size());
+        avatarImage->setVisibility(brls::Visibility::VISIBLE);
+    }
+}
+
+void HomeActivity::toggleTheme()
+{
+    darkTheme = !darkTheme;
+    writeDarkTheme(darkTheme);
+    if (themeValue)
+        themeValue->setText(darkTheme ? "Escuro" : "Claro");
+    brls::Application::notify(darkTheme ? "Tema escuro salvo. Reabra o HOME para aplicar."
+                                       : "Tema claro salvo. Reabra o HOME para aplicar.");
+}
+
+void HomeActivity::closeRunningApp()
+{
+    AppletApplication app;
+    if (R_FAILED(appletPopLaunchRequestedApplication(&app)))
+    {
+        brls::Application::notify("Nenhum jogo em segundo plano");
+        return;
+    }
+    appletApplicationRequestExit(&app);
+    appletApplicationJoin(&app);
+    appletApplicationClose(&app);
+    brls::Application::notify("Jogo encerrado");
+}
+
+void HomeActivity::doSleep()
+{
+    if (R_FAILED(appletStartSleepSequence(true)))
+        brls::Application::notify("Nao foi possivel dormir agora");
+}
+
+void HomeActivity::doReboot()
+{
+    if (R_FAILED(appletStartRebootSequence()))
+    {
+        if (R_SUCCEEDED(spsmInitialize()))
+        {
+            spsmShutdown(true);
+            spsmExit();
+        }
+        else
+            brls::Application::notify("Reinicio indisponivel agora");
+    }
+}
+
+void HomeActivity::doShutdown()
+{
+    if (R_FAILED(appletStartShutdownSequence()))
+    {
+        if (R_SUCCEEDED(spsmInitialize()))
+        {
+            spsmShutdown(false);
+            spsmExit();
+        }
+        else
+            brls::Application::notify("Desligamento indisponivel agora");
+    }
+}
+
+void HomeActivity::confirmPower(bool reboot)
+{
+    auto* dialog = new brls::Dialog(reboot ? "Reiniciar o console?" : "Desligar o console?");
+    dialog->addButton("Cancelar", [] {});
+    dialog->addButton(reboot ? "Reiniciar" : "Desligar",
+        [this, reboot]
+        {
+            if (reboot)
+                doReboot();
+            else
+                doShutdown();
+        });
+    dialog->open();
 }

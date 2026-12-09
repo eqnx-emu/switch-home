@@ -3,6 +3,7 @@
 #include <borealis.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -18,10 +19,13 @@ struct HomeGame
     std::vector<unsigned char> icon;
 };
 
-// Tela principal do HOME: abas de jogos e homebrews, relogio, destaque e foco.
+// Tela principal do HOME: abas de jogos, homebrews e sistema, relogio, destaque e foco.
 class HomeActivity : public brls::Activity
 {
   public:
+    HomeActivity();
+    ~HomeActivity() override;
+
     brls::View* createContentView() override;
 
   private:
@@ -29,15 +33,26 @@ class HomeActivity : public brls::Activity
     {
         Games,
         Homebrews,
+        System,
     };
 
     Tab currentTab = Tab::Games;
+    bool darkTheme = false;
+    bool psmReady  = false;
+    int  clockTick = 0;
 
     std::vector<HomeGame> games;
     std::vector<HomeGame> homebrews;
 
+    std::string profileName;
+    std::vector<unsigned char> avatar;
+
     brls::Label* clockLabel   = nullptr;
     brls::Label* dateLabel    = nullptr;
+    brls::Label* batteryLabel = nullptr;
+    brls::Label* profileLabel = nullptr;
+    brls::Label* avatarMono   = nullptr;
+    brls::Image* avatarImage  = nullptr;
     brls::Label* heroEyebrow  = nullptr;
     brls::Box* heroCover      = nullptr;
     brls::Image* heroImage    = nullptr;
@@ -45,6 +60,11 @@ class HomeActivity : public brls::Activity
     brls::Label* heroTitle    = nullptr;
     brls::Label* heroStudio   = nullptr;
     brls::Box* rowBox         = nullptr;
+    brls::Box* heroSection    = nullptr;
+    brls::HScrollingFrame* rowScroll = nullptr;
+    brls::Box* systemBox      = nullptr;
+    brls::Box* systemFirstRow = nullptr;
+    brls::Label* themeValue   = nullptr;
 
     struct NavItem
     {
@@ -54,21 +74,37 @@ class HomeActivity : public brls::Activity
     };
     NavItem navGamesItem;
     NavItem navHomebrewsItem;
+    NavItem navSystemItem;
 
     // Declarado por ultimo para ser destruido (e parado) primeiro.
     brls::RepeatingTimer clockTimer;
 
     void loadGames();
     void loadHomebrews();
+    void loadProfile();
     void scanHomebrewDir(const std::string& dir, int depth);
     void switchTab(Tab tab);
     void rebuildRow();
     void updateClock();
+    void updateBattery();
     void updateHero(const HomeGame& game);
     void launch(const HomeGame& game);
+
+    void buildSystemTab();
+    void openAlbum();
+    void openControllers();
+    void openUserSelector();
+    void toggleTheme();
+    void closeRunningApp();
+    void doSleep();
+    void doReboot();
+    void doShutdown();
+    void confirmPower(bool reboot);
 
     brls::Box* makeCard(const HomeGame& game, size_t index, Tab tab);
     brls::Box* makeNavItem(const std::string& text, Tab tab);
     brls::Box* makeHint(const std::string& key, const std::string& text);
     brls::Box* makeKeyCap(const std::string& key);
+    brls::Box* makeActionRow(const std::string& title, const std::string& value,
+        std::function<void()> action, bool focusable, brls::Label** valueOut = nullptr);
 };
