@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Switch Home</title>
+<meta name="description" content="Launcher (HOME menu) para Nintendo Switch com Atmosphère, em português, sem eShop, News e NSO.">
+<style>
+@font-face{font-family:"Big Shoulders";src:url(fonts/big_shoulders_900.ttf) format("truetype");font-weight:900;font-display:swap}
+@font-face{font-family:"Hanken Grotesk";src:url(fonts/hanken_grotesk_600.ttf) format("truetype");font-weight:600;font-display:swap}
+@font-face{font-family:"Hanken Grotesk";src:url(fonts/hanken_grotesk_700.ttf) format("truetype");font-weight:700;font-display:swap}
+:root{--paper:#f4f0e6;--ink:#1d1a14;--muted:#7d7667;--band:#d9d1bd;--tile:#e6dfcc;--focus:#3fd9d0;--focus2:#1ab0c9;--green:#5fcf8f}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--paper);color:var(--ink);font:600 18px/1.55 "Hanken Grotesk",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:1180px;margin:0 auto;padding:0 32px}
+.display{font-family:"Big Shoulders",Impact,"Arial Narrow",sans-serif;font-weight:900;text-transform:uppercase;letter-spacing:.01em;line-height:.9}
+.eyebrow{font-size:13px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;color:var(--muted)}
+
+/* topo */
+header{position:sticky;top:0;z-index:10;background:rgba(244,240,230,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--band)}
+header .wrap{display:flex;align-items:center;justify-content:space-between;height:72px}
+.brand{font-family:"Big Shoulders",Impact,sans-serif;font-weight:900;font-size:24px;text-transform:uppercase;text-decoration:none}
+nav{display:flex;gap:28px}
+nav a{font-family:"Big Shoulders",Impact,sans-serif;font-weight:900;font-size:20px;text-transform:uppercase;text-decoration:none;color:var(--muted);padding:4px 0;border-bottom:4px solid transparent}
+nav a:hover{color:var(--ink);border-color:var(--ink)}
+
+/* destaque */
+.hero{padding:72px 0 40px}
+.hero-grid{display:grid;grid-template-columns:1fr;gap:40px}
+.hero h1{font-size:clamp(72px,12vw,168px)}
+.hero p.lead{font-size:clamp(20px,2.2vw,26px);color:#4d473b;max-width:640px;margin-top:18px}
+.cta{display:flex;flex-wrap:wrap;gap:14px;margin-top:32px;align-items:center}
+.btn{display:inline-flex;align-items:center;gap:12px;padding:14px 26px;border-radius:14px;font-weight:700;font-size:18px;text-decoration:none;transition:transform .15s,box-shadow .15s}
+.btn-primary{background:var(--ink);color:var(--paper);box-shadow:0 0 0 4px var(--paper),0 0 0 8px var(--focus)}
+.btn-primary:hover{transform:translateY(-2px)}
+.btn-ghost{background:var(--tile);color:var(--ink)}
+.btn-ghost:hover{background:var(--band)}
+.key{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--paper);color:var(--ink);font-size:14px;font-weight:700}
+.btn-ghost .key{background:var(--ink);color:var(--paper)}
+
+/* tela do console */
+.screen{position:relative;border-radius:26px;padding:14px;background:#26231d;box-shadow:0 30px 60px -20px rgba(29,26,20,.45)}
+.screen img{display:block;width:100%;height:auto;border-radius:14px;aspect-ratio:16/9}
+.screen::before,.screen::after{content:"";position:absolute;top:14px;bottom:14px;width:46px;border-radius:18px}
+.hero .screen{margin:0 54px}
+.hero .screen::before{left:-50px;background:#19b8d6}
+.hero .screen::after{right:-50px;background:#f2594b}
+.caption{margin-top:14px;text-align:center;color:var(--muted);font-size:15px}
+
+/* chips */
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
+.chip{padding:7px 14px;border-radius:999px;background:var(--tile);font-size:14px;font-weight:700}
+.chip.no{text-decoration:line-through;color:var(--muted)}
+
+/* secoes */
+section{padding:88px 0}
+section h2{font-size:clamp(48px,7vw,92px);margin:10px 0 36px}
+.band{background:var(--band)}
+
+/* recursos */
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.feature{background:var(--tile);border-radius:16px;padding:26px 24px;border:3px solid transparent;transition:border-color .15s,transform .15s}
+.band .feature{background:var(--paper)}
+.feature:hover{border-color:var(--focus);transform:translateY(-2px)}
+.feature h3{font-family:"Big Shoulders",Impact,sans-serif;font-weight:900;font-size:30px;text-transform:uppercase;line-height:1;margin:14px 0 8px}
+.feature p{color:#5a5345;font-size:16px}
+.feature svg{width:30px;height:30px;stroke:var(--ink);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+/* galeria */
+.shot-row{display:grid;grid-template-columns:5fr 4fr;gap:40px;align-items:center;margin-bottom:72px}
+.shot-row:last-child{margin-bottom:0}
+.shot-row.flip{grid-template-columns:4fr 5fr}
+.shot-row.flip .screen{order:2}
+.shot-row h3{font-size:56px;margin:8px 0 14px}
+.shot-row p{color:#4d473b}
+.shot-row ul{list-style:none;margin-top:18px}
+.shot-row li{padding:10px 0;border-top:1px solid var(--band)}
+.band .shot-row li{border-color:#c9bfa7}
+
+/* instalacao */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;counter-reset:s}
+.step{background:var(--paper);border-radius:16px;padding:26px 24px}
+.step::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:var(--ink);color:var(--paper);font-weight:700;margin-bottom:16px}
+.step h3{font-size:20px;margin-bottom:6px}
+.step p{color:#5a5345;font-size:16px}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.88em;background:var(--tile);padding:2px 6px;border-radius:6px;overflow-wrap:anywhere}
+.note{margin-top:24px;padding:18px 22px;border-radius:14px;background:var(--paper);border-left:6px solid var(--focus2);font-size:16px}
+
+/* rodape tipo barra de dicas */
+footer{background:var(--band);padding:28px 0}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;justify-content:space-between}
+.hints{display:flex;flex-wrap:wrap;gap:22px}
+.hints a{display:inline-flex;align-items:center;gap:10px;text-decoration:none;font-weight:700;font-size:18px}
+.hints .key{background:var(--ink);color:var(--paper);width:30px;height:30px}
+.legal{color:var(--muted);font-size:13px;max-width:520px}
+
+@media (max-width:900px){
+  nav{display:none}
+  .features,.steps{grid-template-columns:1fr}
+  .shot-row,.shot-row.flip{grid-template-columns:1fr;gap:24px}
+  .shot-row.flip .screen{order:0}
+  .hero .screen{margin:0 30px}
+  .hero .screen::before{left:-30px;width:28px}
+  .hero .screen::after{right:-30px;width:28px}
+  section{padding:64px 0}
+}
+
+/* idioma */
+html[lang="en"] .pt, html[lang="pt-BR"] .en{display:none}
+header .right{display:flex;align-items:center;gap:28px}
+.langs{display:flex;gap:4px;background:var(--tile);border-radius:10px;padding:3px}
+.langs button{border:0;background:transparent;font:700 14px "Hanken Grotesk",sans-serif;padding:6px 10px;border-radius:8px;cursor:pointer;color:var(--muted)}
+.langs button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <a class="brand" href="#">Switch Home</a>
+    <div class="right">
+      <nav>
+        <a href="#recursos"><span class="pt">Recursos</span><span class="en">Features</span></a>
+        <a href="#telas"><span class="pt">Telas</span><span class="en">Screens</span></a>
+        <a href="#instalar"><span class="pt">Instalar</span><span class="en">Install</span></a>
+      </nav>
+      <div class="langs" role="group" aria-label="Idioma / Language">
+        <button type="button" data-lang="en">EN</button>
+        <button type="button" data-lang="pt-BR">PT</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <div class="eyebrow"><span class="pt">Launcher para Switch com Atmosphère</span><span class="en">Launcher for Switch with Atmosphère</span></div>
+        <h1 class="display">Switch Home</h1>
+        <p class="lead">
+          <span class="pt">Substitui o HOME do Switch (qlaunch). Lista jogos e homebrews, abre o hbmenu e mostra o que está rodando no console. Em português, sem eShop, News e NSO.</span>
+          <span class="en">Replaces the Switch HOME menu (qlaunch). Lists games and homebrew, opens hbmenu and shows what is running on the console. Portuguese UI, no eShop, News or NSO.</span>
+        </p>
+        <div class="cta">
+          <a class="btn btn-primary" href="https://github.com/luizfbalves/switch-home/releases/latest"><span class="key">A</span><span class="pt">Baixar</span><span class="en">Download</span></a>
+          <a class="btn btn-ghost" href="https://github.com/luizfbalves/switch-home"><span class="key">+</span>GitHub</a>
+        </div>
+      </div>
+      <div>
+        <div class="screen"><img src="img/games.jpg" alt="Switch Home: Jogos / Games tab" width="1280" height="720"></div>
+        <p class="caption"><span class="pt">Aba Jogos.</span><span class="en">Games tab.</span></p>
+      </div>
+    </div>
+  </div>
+
+  <section id="recursos" class="band">
+    <div class="wrap">
+      <h2 class="display"><span class="pt">O que tem</span><span class="en">Features</span></h2>
+      <div class="features">
+        <div class="feature">
+          <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4"/><circle cx="16" cy="11" r="1"/><circle cx="18" cy="13" r="1"/></svg>
+          <h3><span class="pt">Jogos e homebrews</span><span class="en">Games and homebrew</span></h3>
+          <p><span class="pt">Jogos instalados e arquivos .nro em abas separadas. Dá para reordenar e criar pastas.</span><span class="en">Installed games and .nro files in separate tabs. Reorder them and group them in folders.</span></p>
+        </div>
+        <div class="feature">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg>
+          <h3><span class="pt">Temas</span><span class="en">Themes</span></h3>
+          <p><span class="pt">Claro ou escuro. Música de fundo opcional.</span><span class="en">Light or dark. Optional background music.</span></p>
+        </div>
+        <div class="feature">
+          <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          <h3><span class="pt">Tela de bloqueio</span><span class="en">Lock screen</span></h3>
+          <p><span class="pt">Mostra o jogo pausado, Wi-Fi e bateria.</span><span class="en">Shows the paused game, Wi-Fi and battery.</span></p>
+        </div>
+        <div class="feature">
+          <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>
+          <h3><span class="pt">Módulos</span><span class="en">Sysmodules</span></h3>
+          <p><span class="pt">Lista os sysmodules e a RAM de cada um. Liga ou desliga no boot.</span><span class="en">Lists sysmodules and the RAM each one uses. Turn them on or off at boot.</span></p>
+        </div>
+        <div class="feature">
+          <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          <h3><span class="pt">Atualização</span><span class="en">Updates</span></h3>
+          <p><span class="pt">Sistema &gt; Atualizar baixa o último Release do GitHub. A versão anterior fica salva como <code>exefs.nsp.bak</code>.</span><span class="en">Sistema &gt; Atualizar (System &gt; Update) downloads the latest GitHub Release. The previous version is kept as <code>exefs.nsp.bak</code>.</span></p>
+        </div>
+        <div class="feature">
+          <svg viewBox="0 0 24 24"><path d="M9 11V6a2 2 0 0 1 4 0v5M13 10a2 2 0 0 1 4 0v4a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-3l-2-4a2 2 0 0 1 3-2l2 2"/></svg>
+          <h3><span class="pt">Toque</span><span class="en">Touch</span></h3>
+          <p><span class="pt">Funciona com controle e com a tela de toque.</span><span class="en">Works with a controller and with the touchscreen.</span></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="telas">
+    <div class="wrap">
+      <h2 class="display"><span class="pt">Telas</span><span class="en">Screens</span></h2>
+
+      <div class="shot-row">
+        <div class="screen"><img src="img/sistema.jpg" alt="Switch Home: Sistema / System tab" width="1280" height="720" loading="lazy"></div>
+        <div>
+          <h3 class="display"><span class="pt">Sistema</span><span class="en">System</span></h3>
+          <ul>
+            <li><span class="pt">hbmenu, Controles, Usuário e Mii</span><span class="en">hbmenu, Controllers, User and Mii</span></li>
+            <li><span class="pt">Ajustes do console e da HOME</span><span class="en">Console and HOME settings</span></li>
+            <li><span class="pt">Dormir, reiniciar e desligar</span><span class="en">Sleep, restart and power off</span></li>
+            <li><span class="pt">Espaço livre, firmware e versão do Atmosphère</span><span class="en">Free space, firmware and Atmosphère version</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="shot-row flip">
+        <div class="screen"><img src="img/modulos.jpg" alt="Switch Home: Módulos / Sysmodules screen" width="1280" height="720" loading="lazy"></div>
+        <div>
+          <div class="eyebrow"><span class="pt">Sistema &gt; Módulos</span><span class="en">System &gt; Sysmodules</span></div>
+          <h3 class="display"><span class="pt">Módulos</span><span class="en">Sysmodules</span></h3>
+          <ul>
+            <li><span class="pt">RAM de cada sysmodule e do sistema</span><span class="en">RAM used by each sysmodule and by the system</span></li>
+            <li><span class="pt">Liga ou desliga no próximo boot</span><span class="en">Turn on or off for the next boot</span></li>
+            <li><span class="pt">Atualiza a cada 2 segundos</span><span class="en">Refreshes every 2 seconds</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="instalar" class="band">
+    <div class="wrap">
+      <h2 class="display"><span class="pt">Instalação</span><span class="en">Install</span></h2>
+      <div class="steps">
+        <div class="step">
+          <h3><span class="pt">Baixar</span><span class="en">Download</span></h3>
+          <p><span class="pt"><code>switch-home-sd.zip</code> no <a href="https://github.com/luizfbalves/switch-home/releases/latest">último Release</a>.</span><span class="en"><code>switch-home-sd.zip</code> from the <a href="https://github.com/luizfbalves/switch-home/releases/latest">latest Release</a>.</span></p>
+        </div>
+        <div class="step">
+          <h3><span class="pt">Extrair na raiz do SD</span><span class="en">Extract to the SD root</span></h3>
+          <p><span class="pt">Cria</span><span class="en">Creates</span> <code>atmosphere/contents/0100000000001000/exefs.nsp</code> <span class="pt">e</span><span class="en">and</span> <code>switch/switch-home/romfs.bin</code>.</p>
+        </div>
+        <div class="step">
+          <h3><span class="pt">Reiniciar</span><span class="en">Reboot</span></h3>
+          <p><span class="pt">O Switch Home abre no lugar do HOME oficial. Atualizações depois: Sistema &gt; Atualizar.</span><span class="en">Switch Home opens instead of the official HOME menu. Later updates: Sistema &gt; Atualizar.</span></p>
+        </div>
+      </div>
+      <p class="note">
+        <span class="pt"><strong>Desinstalar:</strong> apague <code>atmosphere/contents/0100000000001000</code> e reinicie. <strong>Voltar uma versão:</strong> renomeie <code>exefs.nsp.bak</code> para <code>exefs.nsp</code>.</span>
+        <span class="en"><strong>Uninstall:</strong> delete <code>atmosphere/contents/0100000000001000</code> and reboot. <strong>Roll back one version:</strong> rename <code>exefs.nsp.bak</code> to <code>exefs.nsp</code>.</span>
+      </p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="hints">
+      <a href="https://github.com/luizfbalves/switch-home/releases/latest"><span class="key">A</span><span class="pt">Baixar</span><span class="en">Download</span></a>
+      <a href="https://github.com/luizfbalves/switch-home"><span class="key">+</span>GitHub</a>
+      <a href="#"><span class="key">B</span><span class="pt">Topo</span><span class="en">Top</span></a>
+    </div>
+    <p class="legal"><span class="pt">Projeto independente, sem ligação com a Nintendo. Requer Atmosphère.</span><span class="en">Independent project, not affiliated with Nintendo. Requires Atmosphère.</span></p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  function setLang(lang) {
+    root.lang = lang;
+    document.title = 'Switch Home';
+    var btns = document.querySelectorAll('.langs button');
+    for (var i = 0; i < btns.length; i++) btns[i].setAttribute('aria-pressed', btns[i].dataset.lang === lang);
+    try { localStorage.setItem('sh-lang', lang); } catch (e) {}
+  }
+  var saved = null;
+  try { saved = localStorage.getItem('sh-lang'); } catch (e) {}
+  var param = new URLSearchParams(location.search).get('lang');
+  var lang = param === 'en' || param === 'pt-BR' ? param
+           : saved || ((navigator.language || '').toLowerCase().indexOf('pt') === 0 ? 'pt-BR' : 'en');
+  setLang(lang);
+  document.querySelector('.langs').addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (b) setLang(b.dataset.lang);
+  });
+})();
+</script>
+</body>
+</html>
