@@ -2,7 +2,7 @@
 
 **English** | [Português](README.pt-BR.md)
 
-A HOME menu (launcher) for Nintendo Switch with Atmosphère. It replaces qlaunch: lists games and homebrew, opens hbmenu and shows what is running on the console. Portuguese UI, no eShop, News or NSO.
+A HOME menu (launcher) for Nintendo Switch with Atmosphère. It replaces qlaunch: lists games and homebrew, opens hbmenu and shows what is running on the console. Portuguese and English UI, no eShop, News or NSO.
 
 Website: **https://eqnx-emu.github.io/switch-home/**
 
@@ -67,6 +67,10 @@ GitHub Actions builds it and creates the Release with `exefs.nsp`, `romfs.bin` a
 ## Website
 
 The website lives in the `gh-pages` branch and is served by GitHub Pages.
+
+## License
+
+Switch Home is free software under the [GNU GPL v3](LICENSE). borealis is Apache-2.0 and nx-hbloader is ISC (see `loader/LICENSE-nx-hbloader.md`).
 
 ---
 
