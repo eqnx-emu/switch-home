@@ -4,9 +4,9 @@
 
 A HOME menu (launcher) for Nintendo Switch with Atmosphère. It replaces qlaunch: lists games and homebrew, opens hbmenu and shows what is running on the console. Portuguese UI, no eShop, News or NSO.
 
-Website: **https://luizfbalves.github.io/switch-home/**
+Website: **https://eqnx-emu.github.io/switch-home/**
 
-![Switch Home Games tab](https://luizfbalves.github.io/switch-home/img/games.jpg)
+![Switch Home Games tab](https://eqnx-emu.github.io/switch-home/img/games.jpg)
 
 Built in C++ with [libnx](https://github.com/switchbrew/libnx) and [borealis](https://github.com/natinusala/borealis).
 
@@ -48,7 +48,7 @@ It also checks quietly at startup and tells you when a new version is out.
 Requires devkitPro with `switch-dev`, `switch-curl`, `switch-glm` and `uam`.
 
 ```sh
-git clone --recursive https://github.com/luizfbalves/switch-home
+git clone --recursive https://github.com/eqnx-emu/switch-home
 cmake -S switch-home -B switch-home/build -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake
 cmake --build switch-home/build --target release        # exefs.nsp + romfs.bin
 cmake --build switch-home/build --target switch-home.nro # homebrew build to test from hbmenu
