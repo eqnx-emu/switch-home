@@ -1,49 +1,73 @@
 # Switch Home
 
-Launcher (HOME menu) para Nintendo Switch com Atmosphère: moderno, minimalista e em português, sem as partes online (NSO, News, eShop).
+**English** | [Português](README.pt-BR.md)
 
-Feito em C++ com [libnx](https://github.com/switchbrew/libnx) e [borealis](https://github.com/natinusala/borealis).
+A HOME menu (launcher) for Nintendo Switch with Atmosphère. It replaces qlaunch: lists games and homebrew, opens hbmenu and shows what is running on the console. Portuguese UI, no eShop, News or NSO.
 
-## Instalação
+Website: **https://luizfbalves.github.io/switch-home/**
 
-1. Baixe `switch-home-sd.zip` do [último Release](../../releases/latest).
-2. Extraia na raiz do cartão SD. Ele cria:
-   - `atmosphere/contents/0100000000001000/exefs.nsp`: o programa, que substitui o HOME oficial (qlaunch).
-   - `switch/switch-home/romfs.bin`: fontes, shaders e imagens.
-3. Reinicie o console.
+![Switch Home Games tab](https://luizfbalves.github.io/switch-home/img/games.jpg)
 
-**Para voltar ao HOME oficial:** apague a pasta `atmosphere/contents/0100000000001000` e reinicie.
+Built in C++ with [libnx](https://github.com/switchbrew/libnx) and [borealis](https://github.com/natinusala/borealis).
 
-## Atualização (OTA)
+## Features
 
-Em **Sistema > Atualizar**, o Switch Home consulta o último Release deste repositório. Se houver versão nova, ele:
+- **Games and homebrew** in separate tabs, with custom order and folders.
+- **Themes**: light and dark, with optional background music.
+- **Lock screen** with the paused game, Wi-Fi and battery.
+- **System tab**: hbmenu, controllers, user, Mii, settings, power options and console info.
+- **Sysmodules**: what is running, RAM used by each one, and on/off at boot.
+- **Updates** straight from GitHub (see below).
+- Works with a controller and with the touchscreen.
 
-1. Baixa `exefs.nsp` e `romfs.bin`.
-2. Confere os dois arquivos.
-3. Guarda o HOME atual em `exefs.nsp.bak`.
-4. Reinicia o console.
+## Install
 
-Ao abrir, ele também confere em silêncio e avisa quando há versão nova.
+1. Download `switch-home-sd.zip` from the [latest Release](../../releases/latest).
+2. Extract it to the root of the SD card. It creates:
+   - `atmosphere/contents/0100000000001000/exefs.nsp`: the program, which replaces the official HOME menu (qlaunch).
+   - `switch/switch-home/romfs.bin`: fonts, shaders and images.
+3. Reboot the console.
 
-**Para voltar à versão anterior:** apague `exefs.nsp` e renomeie `exefs.nsp.bak` para `exefs.nsp`.
+**To go back to the official HOME menu:** delete the `atmosphere/contents/0100000000001000` folder and reboot.
+
+## Updates (OTA)
+
+In **Sistema > Atualizar** (System > Update), Switch Home checks the latest Release of this repository. If there is a new version, it:
+
+1. Downloads `exefs.nsp` and `romfs.bin`.
+2. Verifies both files.
+3. Keeps the current HOME as `exefs.nsp.bak`.
+4. Reboots the console.
+
+It also checks quietly at startup and tells you when a new version is out.
+
+**To roll back:** delete `exefs.nsp` and rename `exefs.nsp.bak` to `exefs.nsp`.
 
 ## Build
 
-Requer devkitPro com `switch-dev`, `switch-curl`, `switch-glm` e `uam`.
+Requires devkitPro with `switch-dev`, `switch-curl`, `switch-glm` and `uam`.
 
 ```sh
 git clone --recursive https://github.com/luizfbalves/switch-home
 cmake -S switch-home -B switch-home/build -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake
 cmake --build switch-home/build --target release        # exefs.nsp + romfs.bin
-cmake --build switch-home/build --target switch-home.nro # versão homebrew para testar pelo hbmenu
+cmake --build switch-home/build --target switch-home.nro # homebrew build to test from hbmenu
 ```
 
-Os ajustes do Switch Home no borealis ficam em `patches/` e são aplicados automaticamente pelo CMake.
+Switch Home's changes to borealis live in `patches/` and are applied by CMake automatically.
 
-## Publicar uma versão
+## Releasing a version
 
 ```sh
 git tag v0.4.0 && git push origin v0.4.0
 ```
 
-O GitHub Actions compila e cria o Release com `exefs.nsp`, `romfs.bin` e `switch-home-sd.zip`.
+GitHub Actions builds it and creates the Release with `exefs.nsp`, `romfs.bin` and `switch-home-sd.zip`.
+
+## Website
+
+The website lives in the `gh-pages` branch and is served by GitHub Pages.
+
+---
+
+Independent project, not affiliated with Nintendo.
