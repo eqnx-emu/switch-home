@@ -141,8 +141,8 @@ header .right{display:flex;align-items:center;gap:28px}
         <div class="eyebrow"><span class="pt">Launcher para Switch com Atmosphère</span><span class="en">Launcher for Switch with Atmosphère</span></div>
         <h1 class="display">Switch Home</h1>
         <p class="lead">
-          <span class="pt">Substitui o HOME do Switch (qlaunch). Lista jogos e homebrews, abre o hbmenu e mostra o que está rodando no console. Em português, sem eShop, News e NSO.</span>
-          <span class="en">Replaces the Switch HOME menu (qlaunch). Lists games and homebrew, opens hbmenu and shows what is running on the console. Portuguese UI, no eShop, News or NSO.</span>
+          <span class="pt">Substitui o HOME do Switch (qlaunch). Lista jogos e homebrews, instala apps pela loja embutida, abre o hbmenu e mostra o que está rodando no console. Em português ou inglês, sem eShop, News e NSO.</span>
+          <span class="en">Replaces the Switch HOME menu (qlaunch). Lists games and homebrew, installs apps from the built-in store, opens hbmenu and shows what is running on the console. In English or Portuguese, no eShop, News or NSO.</span>
         </p>
         <div class="cta">
           <a class="btn btn-primary" href="https://github.com/eqnx-emu/switch-home/releases/latest"><span class="key">A</span><span class="pt">Baixar</span><span class="en">Download</span></a>
@@ -190,6 +190,21 @@ header .right{display:flex;align-items:center;gap:28px}
           <h3><span class="pt">Toque</span><span class="en">Touch</span></h3>
           <p><span class="pt">Funciona com controle e com a tela de toque.</span><span class="en">Works with a controller and with the touchscreen.</span></p>
         </div>
+        <div class="feature">
+          <svg viewBox="0 0 24 24"><path d="M4 8h16l-1.5 12h-13z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>
+          <h3><span class="pt">Loja</span><span class="en">Store</span></h3>
+          <p><span class="pt">Instala, atualiza e remove homebrews do catálogo da Homebrew App Store, sem sair da HOME.</span><span class="en">Install, update and remove homebrew from the Homebrew App Store catalog without leaving HOME.</span></p>
+        </div>
+        <div class="feature">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+          <h3><span class="pt">Português e inglês</span><span class="en">English and Portuguese</span></h3>
+          <p><span class="pt">Segue o idioma do console ou escolha em Ajustes.</span><span class="en">Follows the console language, or pick one in Settings.</span></p>
+        </div>
+        <div class="feature">
+          <svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+          <h3><span class="pt">Modo de segurança</span><span class="en">Safe mode</span></h3>
+          <p><span class="pt">Se o Switch Home falhar várias vezes no boot, o console volta sozinho ao HOME original.</span><span class="en">If Switch Home fails to boot several times, the console goes back to the original HOME by itself.</span></p>
+        </div>
       </div>
     </div>
   </section>
@@ -197,6 +212,32 @@ header .right{display:flex;align-items:center;gap:28px}
   <section id="telas">
     <div class="wrap">
       <h2 class="display"><span class="pt">Telas</span><span class="en">Screens</span></h2>
+
+      <div class="shot-row">
+        <div class="screen"><img src="img/loja.jpg" alt="Switch Home: Loja / Store" width="1280" height="720" loading="lazy"></div>
+        <div>
+          <div class="eyebrow"><span class="pt">Homebrews &gt; Loja</span><span class="en">Homebrews &gt; Store</span></div>
+          <h3 class="display"><span class="pt">Loja</span><span class="en">Store</span></h3>
+          <ul>
+            <li><span class="pt">Mais de 500 apps do catálogo da Homebrew App Store</span><span class="en">Over 500 apps from the Homebrew App Store catalog</span></li>
+            <li><span class="pt">Categorias, busca e ordem por downloads, data ou nome</span><span class="en">Categories, search and sorting by downloads, date or name</span></li>
+            <li><span class="pt">Aba Atualizar com o que tem versão nova</span><span class="en">Update tab with everything that has a new version</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="shot-row flip">
+        <div class="screen"><img src="img/loja-detalhes.jpg" alt="Switch Home: detalhes de um app na Loja / App details in the Store" width="1280" height="720" loading="lazy"></div>
+        <div>
+          <div class="eyebrow"><span class="pt">Loja &gt; A</span><span class="en">Store &gt; A</span></div>
+          <h3 class="display"><span class="pt">Detalhes do app</span><span class="en">App details</span></h3>
+          <ul>
+            <li><span class="pt">Versão, tamanho, licença e novidades</span><span class="en">Version, size, license and changelog</span></li>
+            <li><span class="pt">Instalar, atualizar ou remover com um botão</span><span class="en">Install, update or remove with one button</span></li>
+            <li><span class="pt">Avisa antes de gravar fora de <code>/switch</code> ou de substituir um app instalado por fora</span><span class="en">Warns before writing outside <code>/switch</code> or replacing an app installed some other way</span></li>
+          </ul>
+        </div>
+      </div>
 
       <div class="shot-row">
         <div class="screen"><img src="img/sistema.jpg" alt="Switch Home: Sistema / System tab" width="1280" height="720" loading="lazy"></div>
@@ -284,7 +325,7 @@ header .right{display:flex;align-items:center;gap:28px}
       <a href="https://github.com/eqnx-emu/switch-home"><span class="key">+</span>GitHub</a>
       <a href="#"><span class="key">B</span><span class="pt">Topo</span><span class="en">Top</span></a>
     </div>
-    <p class="legal"><span class="pt">Projeto independente, sem ligação com a Nintendo. Requer Atmosphère.</span><span class="en">Independent project, not affiliated with Nintendo. Requires Atmosphère.</span></p>
+    <p class="legal"><span class="pt">Projeto independente, sem ligação com a Nintendo. Requer Atmosphère. A Loja usa o catálogo da <a href="https://hb-app.store">Homebrew App Store</a>, da fortheusers, sem ligação com este projeto.</span><span class="en">Independent project, not affiliated with Nintendo. Requires Atmosphère. The store uses the catalog of the <a href="https://hb-app.store">Homebrew App Store</a> by fortheusers, which is not affiliated with this project.</span></p>
   </div>
 </footer>
 
