@@ -22,6 +22,18 @@ const std::vector<Notes>& all()
 {
     static const std::vector<Notes> notes = {
         {
+            "0.4.0",
+            "10/12/2026",
+            {
+                "Loja de homebrews na aba Homebrews, com o catalogo da Homebrew App Store",
+                "Busca, categorias e ordem por downloads, data ou nome",
+                "Instalar, atualizar e remover apps sem sair da HOME",
+                "Aviso antes de instalar app que grava fora de /switch ou que ja esta no cartao",
+                "Selo ATUALIZAR nos homebrews com versao nova na loja",
+            },
+            {},
+        },
+        {
             "0.3.3",
             "10/12/2026",
             {

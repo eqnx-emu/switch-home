@@ -75,4 +75,37 @@ constexpr const char* CANCELED = "Download cancelado";
 std::string installNroAsset(const std::string& repo, const std::string& asset, const std::string& path,
     const std::function<void(int)>& progress, const std::atomic<bool>* cancel);
 
+// ---- Rede para outros modulos (loja embutida).
+// Mesmo pedido ao nifm e mesma trava do OTA: uma sessao por vez no processo. Abra
+// uma sessao por lote (catalogo, icones, instalacao) e solte logo: enquanto ela
+// existe, o OTA espera. So fora da thread da interface.
+class NetSession
+{
+  public:
+    NetSession();
+    ~NetSession();
+    NetSession(const NetSession&)            = delete;
+    NetSession& operator=(const NetSession&) = delete;
+    bool ok() const;
+
+  private:
+    struct Impl;
+    Impl* impl;
+};
+
+// GET de um endereco para a memoria (texto ou imagem). Precisa de uma NetSession
+// aberta. maxBytes > 0 corta respostas maiores. Retorna "" ou a mensagem de erro.
+std::string fetchToMemory(const std::string& url, std::string& body, long timeoutSeconds, size_t maxBytes = 0);
+
+// Download para um arquivo (apagado se falhar). Precisa de uma NetSession aberta.
+// progress recebe base..base+span; cancel pode ser nullptr (erro CANCELED).
+std::string downloadFile(const std::string& url, const std::string& path, const std::function<void(int)>& progress,
+    const std::atomic<bool>* cancel, int base = 0, int span = 100);
+
+// sha256 (64 hex, minusculas) do arquivo; vazio se nao der para ler.
+std::string fileSha256(const std::string& path);
+
+// Cria as pastas de um caminho "sdmc:/a/b/arquivo" (a partir de sdmc:/).
+void makeParentDirs(const std::string& path);
+
 } // namespace updater

@@ -12,6 +12,8 @@
 #include "settings_activity.hpp"
 #include "shortcuts.hpp"
 #include "stats_activity.hpp"
+#include "store.hpp"
+#include "store_activity.hpp"
 #include "system_applet.hpp"
 #include "theme.hpp"
 #include "ui.hpp"
@@ -45,10 +47,16 @@ namespace
 // Cor do selo de conquistas do Greeny no destaque.
 const NVGcolor GREENY_GREEN = nvgRGB(0x2f, 0x9a, 0x3c);
 
+// Texto de "atualizacao na loja": verde-azulado escuro no tema claro, claro no escuro
+// (o escuro some sobre o fundo quase preto).
+NVGcolor storeTeal() { return CREAM.r < 0.5f ? nvgRGB(0x5c, 0xc8, 0xbb) : nvgRGB(0x23, 0x73, 0x6c); }
+
 // Atalho fixo da fileira de homebrews (caminho de instalacao do README do Equinox).
 constexpr const char* EQUINOX_PATH  = "sdmc:/switch/Equinox/Equinox.nro";
 constexpr const char* EQUINOX_REPO  = "eqnx-emu/Equinox";
 constexpr const char* EQUINOX_ASSET = "Equinox.nro";
+// Cartao fixo da Loja: caminho falso (nao existe no cartao), so identifica a entrada.
+constexpr const char* STORE_ENTRY = "store:loja";
 
 // Homebrew aberto por um atalho: o sysapp so sabe o .nro real. Aqui fica qual
 // entrada da fileira o abriu, para o proprio atalho aparecer "aberto" e retomar.
@@ -69,7 +77,9 @@ std::string runningEntry()
 std::string customIconPath(const HomeGame& game)
 {
     std::string key;
-    if (!game.shortcutId.empty())
+    if (game.store)
+        key = "loja"; // icons/loja.png troca o logo da Homebrew App Store
+    else if (!game.shortcutId.empty())
         key = game.shortcutId; // atalho: icons/<id>.jpg (sem isso, homebrew usa o icone do .nro)
     else if (!game.nroPath.empty())
     {
@@ -94,6 +104,8 @@ std::string customIconPath(const HomeGame& game)
         if (config::exists(path.c_str()))
             return path;
     }
+    if (game.store)
+        return "romfs:/img/store.png";
     return "";
 }
 
@@ -290,6 +302,8 @@ class CoverBox : public brls::Box
     bool favorite = false; // estrela dourada no canto
     const char* badge = nullptr; // atalho: selo "SITE" ou "ATALHO" no canto
     bool globe = false;          // atalho de site sem capa: desenha um globo
+    bool updatable = false;      // a loja tem versao nova: selo verde-azulado "ATUALIZAR"
+    int storeUpdates = 0;        // cartao da Loja: bolinha vermelha com o numero de atualizacoes
 
     // Progresso do download do atalho nao instalado (-1: parado).
     static inline int installPercent = -1;
@@ -314,9 +328,13 @@ class CoverBox : public brls::Box
             drawGlobe(vg, x, y, width, height);
         if (pinned)
             drawPinBadge(vg, x, y, "FIXO");
+        else if (updatable)
+            drawPinBadge(vg, x, y, "ATUALIZAR", nvgRGB(0x23, 0x73, 0x6c));
         else if (badge)
             drawPinBadge(vg, x, y, badge);
-        if (favorite)
+        if (storeUpdates > 0)
+            drawCountBadge(vg, x, y, width);
+        else if (favorite)
             drawFavoriteStar(vg, x, y, width);
         if (loading != this)
         {
@@ -400,11 +418,31 @@ class CoverBox : public brls::Box
         nvgStroke(vg);
     }
 
-    // Atalho fixo ("FIXO") ou atalho do usuario ("SITE"/"ATALHO"): pilula escura no canto.
-    void drawPinBadge(NVGcontext* vg, float x, float y, const char* text)
+    // Loja: atualizacoes disponiveis numa bolinha vermelha no canto de cima a direita.
+    void drawCountBadge(NVGcontext* vg, float x, float y, float width)
     {
         float alpha = getAlpha();
-        text        = tr(text); // FIXO, SITE, ATALHO
+        char text[8];
+        std::snprintf(text, sizeof text, storeUpdates > 99 ? "99+" : "%d", storeUpdates);
+        nvgFontFaceId(vg, boldFace());
+        nvgFontSize(vg, 15);
+        float bounds[4];
+        float textWidth = nvgTextBounds(vg, 0, 0, text, nullptr, bounds);
+        float h = 28, w = std::max(h, textWidth + 14), right = x + width - 8, top = y + 8;
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, right - w, top, w, h, h / 2);
+        nvgFillColor(vg, nvgRGBA(0xd9, 0x2b, 0x1e, (unsigned char)(255 * alpha)));
+        nvgFill(vg);
+        nvgFillColor(vg, nvgRGBA(255, 255, 255, (unsigned char)(255 * alpha)));
+        nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+        nvgText(vg, right - w / 2, top + h / 2 + 1, text, nullptr);
+    }
+
+    // Atalho fixo ("FIXO"), atalho do usuario ("SITE"/"ATALHO") ou "ATUALIZAR": pilula no canto.
+    void drawPinBadge(NVGcontext* vg, float x, float y, const char* text, NVGcolor fill = nvgRGBA(0, 0, 0, 140))
+    {
+        float alpha = getAlpha();
+        text        = tr(text); // FIXO, SITE, ATALHO, ATUALIZAR
         nvgFontFaceId(vg, boldFace());
         nvgFontSize(vg, 13);
         nvgTextLetterSpacing(vg, 1);
@@ -413,7 +451,8 @@ class CoverBox : public brls::Box
         float w = textWidth + 16, h = 20, left = x + 8, top = y + 8;
         nvgBeginPath(vg);
         nvgRoundedRect(vg, left, top, w, h, h / 2);
-        nvgFillColor(vg, nvgRGBA(0, 0, 0, (unsigned char)(140 * alpha)));
+        fill.a *= alpha;
+        nvgFillColor(vg, fill);
         nvgFill(vg);
         nvgFillColor(vg, nvgRGBA(255, 255, 255, (unsigned char)(255 * alpha)));
         nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
@@ -1417,6 +1456,13 @@ brls::View* HomeActivity::createContentView()
             checkUpdate(false);
     });
 
+    // Loja: renova o catalogo (se velho) e o resumo dos selos uma vez por boot, bem
+    // depois da checagem de atualizacao para nao disputar a rede.
+    brls::delay(20000, [this, token] {
+        if (*token)
+            refreshStoreSummary();
+    });
+
     return root;
 }
 
@@ -1641,6 +1687,8 @@ brls::Box* HomeActivity::makeCard(const HomeGame& game, size_t index, Tab tab, b
     cover->pinned    = game.pinned;
     cover->missing   = game.missing;
     cover->favorite  = isFavorite(tab, game);
+    cover->updatable    = game.storeUpdate;
+    cover->storeUpdates = game.store ? game.storeUpdates : 0;
     if (!game.shortcutId.empty())
     {
         cover->badge = game.site ? "SITE" : "ATALHO";
@@ -2078,14 +2126,24 @@ void HomeActivity::updateHero(const HomeGame& game)
         else if ((game.programId && game.programId == sysapp::runningProgramId())
             || (!game.nroPath.empty() && game.nroPath == runningEntry()))
             heroEyebrow->setText(tr("EM EXECUCAO  -  A VOLTA PARA O JOGO"));
+        else if (game.store)
+            heroEyebrow->setText(tr("LOJA DE HOMEBREWS"));
         else if (!game.shortcutId.empty())
             heroEyebrow->setText(tr(game.site ? "ATALHO DE SITE" : "ATALHO DE HOMEBREW"));
+        else if (game.storeUpdate)
+            heroEyebrow->setText(tr("ATUALIZACAO NA LOJA"));
         else
             heroEyebrow->setText(tr(currentTab == Tab::Games ? "JOGO SELECIONADO" : "HOMEBREW SELECIONADO"));
-        heroEyebrow->setTextColor(game.missing && !installing ? nvgRGB(0xd9, 0x2b, 0x1e) : MUTED);
+        heroEyebrow->setTextColor(game.missing && !installing ? nvgRGB(0xd9, 0x2b, 0x1e)
+                : game.storeUpdate && game.shortcutId.empty()  ? storeTeal()
+                                                                : MUTED);
     }
     if (aHintLabel)
-        aHintLabel->setText(tr(installing ? "Cancelar download" : game.missing ? "Instalar" : game.site ? "Abrir site" : "Abrir"));
+        aHintLabel->setText(tr(installing ? "Cancelar download"
+                : game.missing             ? "Instalar"
+                : game.store               ? "Abrir loja"
+                : game.site                ? "Abrir site"
+                                           : "Abrir"));
     if (heroCover)
         heroCover->setBackgroundColor(game.color);
     if (heroMono)
@@ -2093,10 +2151,44 @@ void HomeActivity::updateHero(const HomeGame& game)
     if (heroTitle)
         heroTitle->setText(upper(game.title));
     if (heroStudio)
-        heroStudio->setText(installing ? std::string(tr("Baixando do GitHub. Aperte A para cancelar.")) : game.studio);
+    {
+        if (installing)
+            heroStudio->setText(tr("Baixando do GitHub. Aperte A para cancelar."));
+        else if (game.store && game.storeCatalog > 0)
+            heroStudio->setText(game.studio + "  \xC2\xB7  " + i18n::format(tr("%d apps"), game.storeCatalog));
+        else
+            heroStudio->setText(game.studio);
+    }
 
     std::pair<const char*, std::string> info[4];
     int count = 0;
+    int tealChip = -1;  // rotulo em verde-azulado: atualizacao disponivel na loja
+    if (game.store)
+    {
+        // Loja: so os numeros do resumo salvo (nada de rede ao mudar o foco).
+        if (game.storeUpdates > 0)
+            tealChip = count;
+        info[count++] = { "ATUALIZACOES", game.storeUpdates > 0
+                ? i18n::format(tr(game.storeUpdates == 1 ? "%d disponivel" : "%d disponiveis"), game.storeUpdates)
+                : std::string(tr("Tudo em dia")) };
+        info[count++] = { "INSTALADOS PELA LOJA", std::to_string(game.storeInstalled) };
+        std::string catalog;
+        if (game.storeTime <= 0)
+            catalog = tr("ainda nao baixado");
+        else
+        {
+            long hours = (long)((std::time(nullptr) - game.storeTime) / 3600);
+            if (hours < 1)
+                catalog = tr("atualizado agora");
+            else if (hours < 48)
+                catalog = i18n::format(tr("atualizado ha %d h"), (int)hours);
+            else
+                catalog = i18n::format(tr("atualizado ha %d dias"), (int)(hours / 24));
+        }
+        info[count++] = { "CATALOGO", catalog };
+    }
+    if (game.storeUpdate && !game.store && game.shortcutId.empty() && !game.storeVersion.empty())
+        tealChip = count, info[count++] = { "NA LOJA", game.storeVersion };
     if (game.missing)
     {
         info[count++] = { "ORIGEM", std::string("github.com/") + EQUINOX_REPO };
@@ -2145,7 +2237,7 @@ void HomeActivity::updateHero(const HomeGame& game)
                 + std::to_string(achievements.points) + " pts" };
     if (game.lastPlayed > 0 && count < 4)
         info[count++] = { "ULTIMA VEZ", formatDate(game.lastPlayed) };
-    if (!game.nroPath.empty() && !game.missing && !shortcut && count < 3)
+    if (!game.nroPath.empty() && !game.missing && !shortcut && !game.store && count < 3)
     {
         std::string path = game.nroPath;
         if (path.rfind("sdmc:", 0) == 0)
@@ -2163,7 +2255,11 @@ void HomeActivity::updateHero(const HomeGame& game)
             chip.value->setText(info[i].second);
             chip.box->setVisibility(brls::Visibility::VISIBLE);
             bool isGreeny = i == greenyChip;
-            chip.label->setTextColor(isGreeny ? GREENY_GREEN : i == perfChip ? nvgRGB(0x2f, 0x9a, 0x3c) : MUTED);
+            chip.label->setTextColor(isGreeny ? GREENY_GREEN
+                    : i == perfChip            ? nvgRGB(0x2f, 0x9a, 0x3c)
+                    : i == tealChip            ? storeTeal()
+                                               : MUTED);
+            chip.value->setTextColor(i == tealChip ? storeTeal() : INK);
             if (chip.trophy)
             {
                 chip.trophy->setVisibility(isGreeny ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
@@ -2225,6 +2321,11 @@ int HomeActivity::perfMode()
 
 void HomeActivity::launch(const HomeGame& game)
 {
+    if (game.store)
+    {
+        openStore("");
+        return;
+    }
     if (game.missing)
     {
         askInstallEquinox();
@@ -2309,9 +2410,12 @@ void HomeActivity::installEquinox()
     auto cancel                = equinoxCancel;
     // Destaque e faixa de dicas so mudam se o atalho for o item mostrado agora.
     auto refresh = [this] {
-        if (currentTab == Tab::Homebrews && heroNroPath == EQUINOX_PATH && !homebrews.empty()
-            && homebrews.front().missing)
-            updateHero(homebrews.front());
+        if (currentTab != Tab::Homebrews || heroNroPath != EQUINOX_PATH)
+            return brls::Application::requestFrame();
+        auto it = std::find_if(homebrews.begin(), homebrews.end(),
+            [](const HomeGame& g) { return g.missing && g.nroPath == EQUINOX_PATH; });
+        if (it != homebrews.end())
+            updateHero(*it);
         brls::Application::requestFrame();
     };
     refresh();
@@ -2802,6 +2906,38 @@ std::vector<HomeGame> HomeActivity::collectHomebrews()
         game.missing       = true;
         out.insert(out.begin(), std::move(game));
     }
+
+    // Homebrews instalados pela loja: pacote e versao nova (selo ATUALIZAR, + Opcoes).
+    store::Summary summary = store::readSummary();
+    for (const auto& item : summary.packages)
+    {
+        if (item.nroPath.empty())
+            continue;
+        for (auto& game : out)
+            if (game.shortcutId.empty() && strcasecmp(game.nroPath.c_str(), item.nroPath.c_str()) == 0)
+            {
+                game.storePackage = item.name;
+                game.storeVersion = item.storeVersion;
+                game.storeUpdate  = item.update;
+                break;
+            }
+    }
+
+    // Loja fixa no primeiro lugar (antes do Equinox).
+    HomeGame shop;
+    shop.title          = tr("Loja");
+    shop.studio         = "Homebrew App Store";
+    shop.monogram       = "HB";
+    shop.nroPath        = STORE_ENTRY;
+    shop.color          = nvgRGB(0x28, 0x1f, 0x3f);
+    shop.sizeKnown      = true;
+    shop.pinned         = true;
+    shop.store          = true;
+    shop.storeUpdates   = summary.updates;
+    shop.storeInstalled = summary.installed;
+    shop.storeCatalog   = summary.catalog;
+    shop.storeTime      = (int64_t)summary.time;
+    out.insert(out.begin(), std::move(shop));
     return out;
 }
 
@@ -3224,7 +3360,7 @@ void HomeActivity::buildSystemTab()
     line2->addView(makeStat("LIVRE NO CONSOLE", nandFree));
     char counts[64];
     size_t installedHomebrews = std::count_if(
-        homebrews.begin(), homebrews.end(), [](const HomeGame& game) { return !game.missing; }); // sem o atalho "INSTALAR"
+        homebrews.begin(), homebrews.end(), [](const HomeGame& game) { return !game.missing && !game.store; }); // sem o atalho "INSTALAR" e a Loja
     std::snprintf(counts, sizeof counts, tr("%u jogos, %u homebrews"), (unsigned)games.size(), (unsigned)installedHomebrews);
     line2->addView(makeStat("INSTALADOS", counts));
     panel->addView(line2);
@@ -3645,6 +3781,11 @@ void HomeActivity::openOptions(size_t index, Tab tab)
         askInstallEquinox();
         return;
     }
+    if (list[index].store) // a Loja nao tem opcoes de app: abre ela
+    {
+        openStore("");
+        return;
+    }
     ensureSize(list[index]);
     const HomeGame game = list[index]; // copia: a lista pode ser recarregada depois
     const bool isGame   = game.nroPath.empty();
@@ -3899,6 +4040,14 @@ void HomeActivity::openOptions(size_t index, Tab tab)
         {
             std::string path  = game.nroPath;
             std::string title = game.title;
+            if (game.storeUpdate && !game.storePackage.empty())
+            {
+                std::string package = game.storePackage;
+                addAction("Atualizar pela loja",
+                    i18n::format(tr("A versao %s esta na Homebrew App Store. Abre a loja nos detalhes do app."),
+                        game.storeVersion.c_str()),
+                    false, [this, package] { closeOverlays([this, package] { openStore(package); }); });
+            }
             addAction("Apagar o homebrew", "Apaga o arquivo .nro do cartao SD. Outros arquivos da pasta continuam.", true,
                 [this, path, title]
                 {
@@ -4017,14 +4166,13 @@ void HomeActivity::openOptions(size_t index, Tab tab)
                     {
                         HomeGame item = std::move(list[i]);
                         list.erase(list.begin() + (long)i);
-                        // Atalho fixo continua na frente: o item vai logo depois dele.
-                        size_t at = (!list.empty() && list.front().pinned) ? 1 : 0;
-                        list.insert(list.begin() + (long)at, std::move(item));
+                        // Atalhos fixos (Loja, Equinox) continuam na frente: o item vai logo depois.
+                        list.insert(list.begin() + (long)pinnedCount(list), std::move(item));
                         break;
                     }
                 saveOrder(tab);
                 rebuildRow(tab);
-                focusItem(tab, (!list.empty() && list.front().pinned) ? 1 : 0);
+                focusItem(tab, pinnedCount(list));
                 });
             });
     };
@@ -4924,10 +5072,9 @@ void HomeActivity::applyOrder(Tab tab)
         [](const auto& a, const auto& b) { return a.first < b.first; });
     for (size_t i = 0; i < list.size(); i++)
         list[i] = std::move(keyed[i].second);
-    // Atalho fixo fica no primeiro lugar, qualquer que seja a ordem salva.
-    auto pinned = std::find_if(list.begin(), list.end(), [](const HomeGame& game) { return game.pinned; });
-    if (pinned != list.end())
-        std::rotate(list.begin(), pinned, pinned + 1);
+    // Atalhos fixos ficam na frente, qualquer que seja a ordem salva: Loja e depois Equinox.
+    std::stable_partition(list.begin(), list.end(), [](const HomeGame& game) { return game.pinned && game.store; });
+    std::stable_partition(list.begin(), list.end(), [](const HomeGame& game) { return game.pinned; });
 }
 
 std::unordered_map<std::string, std::string> HomeActivity::folderMap(Tab tab)
@@ -5371,10 +5518,9 @@ void HomeActivity::runningToFront()
         { return nro.empty() ? (id && g.programId == id) : g.nroPath == nro; });
     if (it == list.end())
         return;
-    // Atalho fixo continua no primeiro lugar: o app aberto fica logo depois dele.
-    auto front = list.begin();
-    if (!it->pinned && front != list.end() && front->pinned)
-        ++front;
+    // Atalhos fixos continuam na frente: o app aberto fica logo depois deles.
+    // Um atalho fixo aberto (Equinox) nao sai do lugar, so ganha o foco.
+    auto front = it->pinned ? it : list.begin() + (long)pinnedCount(list);
     if (it > front)
     {
         std::rotate(front, it, it + 1);
@@ -5469,6 +5615,12 @@ std::string itemSignature(const HomeGame& game)
         sig += "\nmissing"; // atalho nao instalado != o mesmo app ja instalado
     if (!game.shortcutId.empty())
         sig += "\n" + game.target + "\n" + game.args; // shortcuts.ini editado no PC
+    // Selos da loja (ATUALIZAR, numero no cartao da Loja) mudam a fileira.
+    if (game.storeUpdate)
+        sig += "\nupdate " + game.storeVersion;
+    if (game.store)
+        sig += "\nstore " + std::to_string(game.storeUpdates) + " " + std::to_string(game.storeInstalled) + " "
+             + std::to_string(game.storeCatalog) + " " + std::to_string(game.storeTime);
     return sig;
 }
 } // namespace
@@ -6041,6 +6193,35 @@ void HomeActivity::openStats()
                 }
             showToast(tr("Jogo nao encontrado"));
         }));
+}
+
+void HomeActivity::openStore(const std::string& package)
+{
+    // Ao fechar a loja depois de instalar/remover: rele os homebrews (selos e cartoes).
+    auto token = alive;
+    brls::Application::pushActivity(new StoreActivity(package, [this, token] {
+        if (*token)
+            reloadList(Tab::Homebrews);
+    }));
+}
+
+void HomeActivity::refreshStoreSummary()
+{
+    if (storeRefreshed)
+        return;
+    storeRefreshed = true;
+    // Com jogo aberto nao baixa nada (a rede e do jogo): so recalcula o resumo local.
+    bool network = !sysapp::appRunning();
+    auto token   = alive;
+    brls::async([this, token, network] {
+        bool changed = store::backgroundRefresh(network);
+        if (!changed)
+            return;
+        brls::sync([this, token] {
+            if (*token)
+                reloadList(Tab::Homebrews);
+        });
+    });
 }
 
 void HomeActivity::showCapture(const CaptureTex& capture)

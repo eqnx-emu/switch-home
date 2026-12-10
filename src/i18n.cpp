@@ -25,6 +25,7 @@ const Entry ENGLISH[] = {
 #include "i18n/en_settings.inc"
 #include "i18n/en_screens.inc"
 #include "i18n/en_system.inc"
+#include "i18n/en_store.inc"
 };
 
 Lang systemLanguage()

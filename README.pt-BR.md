@@ -18,6 +18,7 @@ Feito em C++ com [libnx](https://github.com/switchbrew/libnx) e [borealis](https
 - **Sistema**: hbmenu, controles, usuário, Mii, ajustes, energia e dados do console.
 - **Módulos**: sysmodules em execução, RAM de cada um e liga/desliga no boot.
 - **Atualização** direto do GitHub (veja abaixo).
+- **Loja** fixa na aba de homebrews: veja, instale, atualize e remova apps do catálogo da Homebrew App Store.
 - Funciona com controle e com a tela de toque.
 
 ## Instalação
@@ -71,6 +72,8 @@ O site fica na branch `gh-pages` e é publicado pelo GitHub Pages.
 ## Licença
 
 O Switch Home é software livre sob a [GNU GPL v3](LICENSE). O borealis é Apache-2.0 e o nx-hbloader é ISC (veja `loader/LICENSE-nx-hbloader.md`).
+
+A loja usa o catálogo da [Homebrew App Store](https://hb-app.store), do [fortheusers](https://github.com/fortheusers); o logo é deles e aparece para creditar a fonte. O Switch Home não tem vínculo com esse projeto.
 
 ---
 

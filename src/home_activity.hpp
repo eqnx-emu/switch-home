@@ -41,7 +41,26 @@ struct HomeGame
     bool site = false;               // atalho de site (target = endereco)
     std::string target;              // atalho: endereco ou caminho do .nro
     std::string args;                // atalho de homebrew: argumentos
+    // Loja (nroPath = "store:loja"): cartao fixo que abre a Homebrew App Store.
+    bool store = false;
+    int storeUpdates   = 0; // do resumo da loja (so no cartao da Loja)
+    int storeInstalled = 0;
+    int storeCatalog   = 0;
+    int64_t storeTime  = 0; // catalogo baixado em (posix; 0 = nunca)
+    // Homebrew instalado pela loja: pacote, versao na loja e se ha atualizacao (selo ATUALIZAR).
+    std::string storePackage;
+    std::string storeVersion;
+    bool storeUpdate = false;
 };
+
+// Quantos atalhos fixos (Loja, Equinox) abrem a fileira.
+inline size_t pinnedCount(const std::vector<HomeGame>& list)
+{
+    size_t count = 0;
+    while (count < list.size() && list[count].pinned)
+        count++;
+    return count;
+}
 
 // Tela principal do HOME: abas de jogos, homebrews e sistema, relogio, destaque e foco.
 class HomeActivity : public brls::Activity
@@ -326,6 +345,11 @@ class HomeActivity : public brls::Activity
     void openBrowser();
     void openMii();
     void openStats();
+    // Loja (Homebrew App Store): package abre direto nos detalhes desse pacote.
+    void openStore(const std::string& package);
+    // Uma vez por boot: atualiza o catalogo/resumo em segundo plano (selos da fileira).
+    void refreshStoreSummary();
+    bool storeRefreshed = false;
     void refreshStatsTile(); // Sistema > Estatisticas (historico de jogo)
     uint64_t hostGame() const;
 

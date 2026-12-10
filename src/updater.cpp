@@ -832,4 +832,134 @@ std::string installNroAsset(const std::string& repo, const std::string& assetNam
     return "";
 }
 
+// ---------------------------------------------------------------- rede da loja
+
+struct NetSession::Impl
+{
+    NetRequest request;
+};
+
+NetSession::NetSession()
+{
+    initCurl();
+    impl = new Impl();
+}
+
+NetSession::~NetSession()
+{
+    delete impl;
+}
+
+bool NetSession::ok() const
+{
+    return impl && impl->request.ok;
+}
+
+namespace
+{
+struct LimitedBody
+{
+    std::string* body;
+    size_t max;
+    bool overflow = false;
+};
+
+size_t writeLimited(char* data, size_t size, size_t count, void* user)
+{
+    auto* state  = static_cast<LimitedBody*>(user);
+    size_t bytes = size * count;
+    if (state->max && state->body->size() + bytes > state->max)
+    {
+        state->overflow = true;
+        return 0; // o curl para com CURLE_WRITE_ERROR
+    }
+    state->body->append(data, bytes);
+    return bytes;
+}
+} // namespace
+
+std::string fetchToMemory(const std::string& url, std::string& body, long timeoutSeconds, size_t maxBytes)
+{
+    body.clear();
+    CURL* curl = curl_easy_init();
+    if (!curl)
+        return tr("Falha ao iniciar a rede");
+    LimitedBody state { &body, maxBytes };
+    char detail[CURL_ERROR_SIZE] = {};
+    std::string agent            = userAgent();
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, agent.c_str());
+    curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, detail);
+    curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeoutSeconds);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeLimited);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &state);
+    CURLcode rc = curl_easy_perform(curl);
+    long status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    curl_easy_cleanup(curl);
+    if (state.overflow)
+    {
+        body.clear();
+        return tr("Resposta grande demais");
+    }
+    if (rc != CURLE_OK)
+    {
+        body.clear();
+        return i18n::format(tr("Download falhou (%s)"), curlError(rc, detail).c_str());
+    }
+    if (status != 200)
+    {
+        body.clear();
+        return i18n::format(tr("Download falhou (HTTP %ld)"), status);
+    }
+    return "";
+}
+
+std::string downloadFile(const std::string& url, const std::string& path, const std::function<void(int)>& progress,
+    const std::atomic<bool>* cancel, int base, int span)
+{
+    makeParents(path);
+    ProgressState state;
+    state.callback = &progress;
+    state.base     = base;
+    state.span     = span;
+    state.cancel   = cancel;
+    return download(url, path, state);
+}
+
+std::string fileSha256(const std::string& path)
+{
+#ifdef __SWITCH__
+    FILE* file = fopen(path.c_str(), "rb");
+    if (!file)
+        return "";
+    Sha256Context ctx;
+    sha256ContextCreate(&ctx);
+    std::vector<char> buffer(64 * 1024);
+    size_t n;
+    while ((n = fread(buffer.data(), 1, buffer.size(), file)) > 0)
+        sha256ContextUpdate(&ctx, buffer.data(), n);
+    bool readOk = !ferror(file);
+    fclose(file);
+    if (!readOk)
+        return "";
+    uint8_t hash[SHA256_HASH_SIZE];
+    sha256ContextGetHash(&ctx, hash);
+    char hex[SHA256_HASH_SIZE * 2 + 1];
+    for (int i = 0; i < SHA256_HASH_SIZE; i++)
+        snprintf(hex + i * 2, 3, "%02x", hash[i]);
+    return hex;
+#else
+    return "";
+#endif
+}
+
+void makeParentDirs(const std::string& path)
+{
+    makeParents(path);
+}
+
 } // namespace updater
