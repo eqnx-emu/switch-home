@@ -2,6 +2,7 @@
 #include "config.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -84,8 +85,15 @@ Tier tierFor(const std::string& text, int points)
     return points <= 10 ? Tier::Bronze : points <= 25 ? Tier::Silver : Tier::Gold;
 }
 
+// Cada troca de foco consultava o cartao 5 vezes (stat). Os arquivos do Greeny so mudam
+// quando um jogo roda, entao reconferir a cada poucos segundos basta.
+using Clock = std::chrono::steady_clock;
+constexpr auto RECHECK = std::chrono::seconds(3);
+
 struct CacheEntry
 {
+    Clock::time_point checkedAt;
+    bool checked         = false;
     int64_t infoTime     = -2;
     int64_t unlockedTime = -2;
     int64_t progressTime = -2;
@@ -202,6 +210,11 @@ std::vector<Achievement> load(uint64_t programId)
 const std::vector<Achievement>& cached(uint64_t programId)
 {
     CacheEntry& entry = cache()[programId];
+    auto now          = Clock::now();
+    if (entry.checked && now - entry.checkedAt < RECHECK)
+        return entry.items;
+    entry.checked     = true;
+    entry.checkedAt   = now;
     int64_t info      = mtimeOf(titleFile("info", programId));
     int64_t unlocked  = mtimeOf(titleFile("unlocked", programId));
     int64_t progress  = mtimeOf(titleFile("progress", programId));
@@ -219,7 +232,16 @@ const std::vector<Achievement>& cached(uint64_t programId)
 
 bool installed()
 {
-    return config::exists(DATA_DIR) || config::exists(APP_PATH);
+    static Clock::time_point checkedAt;
+    static bool checked = false, result = false;
+    auto now            = Clock::now();
+    if (!checked || now - checkedAt >= RECHECK)
+    {
+        checked   = true;
+        checkedAt = now;
+        result    = config::exists(DATA_DIR) || config::exists(APP_PATH);
+    }
+    return result;
 }
 
 bool enabled()

@@ -10,6 +10,8 @@
 #include <borealis.hpp>
 
 #include "home_activity.hpp"
+#include "i18n.hpp"
+#include "safe_mode.hpp"
 #include "system_applet.hpp"
 #include "updater.hpp"
 
@@ -55,7 +57,9 @@ extern "C" void __libnx_initheap(void)
         svcGetInfo(&g_poolUsedAtStart, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
         u64 available = g_poolTotal > g_poolUsedAtStart + HEAP_RESERVE ? g_poolTotal - g_poolUsedAtStart - HEAP_RESERVE : 0;
         size          = (available < HEAP_CAP ? available : HEAP_CAP) & ~0x1FFFFFull;
-        if (R_FAILED(svcSetHeapSize(&addr, size)))
+        // Heap 0 "funciona" no svcSetHeapSize e o primeiro malloc falha longe daqui, com um
+        // erro que nao diz nada. Para logo, com o erro de heap do libnx.
+        if (size == 0 || R_FAILED(svcSetHeapSize(&addr, size)))
             diagAbortWithResult(MAKERESULT(Module_Libnx, LibnxError_HeapAllocFailed));
     }
     g_heapSize      = size;
@@ -81,20 +85,32 @@ void logMemory(const char* tag)
 }
 }
 
+// Se a HOME cair cedo, o am cai junto e nao sobra relatorio da HOME: a ultima
+// linha do boot-trace.log diz onde parou.
+using safemode::bootTrace;
+
 int main(int argc, char* argv[])
 {
+    bootTrace("main", true);
     // Recursos (fontes, shaders): no .nro vem do romfs do proprio arquivo.
     // Instalado como HOME (exefs.nsp no lugar do qlaunch) o romfs do processo e o
     // do qlaunch original; troca pelo romfs.bin que o Release/OTA coloca no cartao.
+    // Conta o boot; depois de varias quedas seguidas volta a versao anterior ou ao
+    // HOME original e reinicia (ver safe_mode.hpp).
+    safemode::onBoot();
+    bootTrace("safemode ok");
+
     if (!envIsNso())
         romfsInit();
     else
     {
         romfsExit();
         updater::recoverInterruptedInstall();
+        bootTrace("recover ok");
         // Cai para romfs.bin.bak se o principal faltar ou estiver ruim (OTA interrompido).
         if (!updater::mountInstalledRomfs())
             brls::Logger::error("romfs.bin ausente em {}", updater::ROMFS_PATH);
+        bootTrace("romfs ok");
     }
 
     brls::Logger::setLogLevel(brls::LogLevel::LOG_INFO);
@@ -123,6 +139,7 @@ int main(int argc, char* argv[])
             {
                 sysapp::log("excecao nao tratada: %s", what);
             }
+            bootTrace("excecao nao tratada");
             std::abort();
         });
 
@@ -132,14 +149,19 @@ int main(int argc, char* argv[])
         brls::Logger::error("Nao foi possivel iniciar o borealis");
         return EXIT_FAILURE;
     }
+    bootTrace("borealis ok");
 
     brls::Application::createWindow("Switch Home");
 
     // O HOME nao deve fechar com START: o usuario so sai pelo proprio sistema.
     brls::Application::setGlobalQuit(false);
 
-    // Borda azul de foco mais fina que o padrao do borealis.
-    brls::getStyle().addMetric("brls/highlight/stroke_width", 3.0f);
+    // Parado na HOME (sem tecla, animacao ou mudanca) nao redesenha a 60 fps:
+    // so quando algo muda, ou 1x por segundo (patch do borealis).
+    brls::Application::setIdleRendering(true);
+
+    // Borda de foco de 4 px na cor da tinta do tema (ver theme::apply).
+    brls::getStyle().addMetric("brls/highlight/stroke_width", 4.0f);
 
     // Fontes do visual (copiadas em romfs-src/fonts). Sem elas, o borealis usa a fonte padrao.
     const std::string resources = BRLS_RESOURCES;
@@ -148,18 +170,29 @@ int main(int argc, char* argv[])
     brls::Application::loadFontFromFile("switch-home/text", resources + "fonts/hanken_grotesk_600.ttf");
     brls::Application::loadFontFromFile("switch-home/text-bold", resources + "fonts/hanken_grotesk_700.ttf");
 
+    i18n::language(); // decide o idioma uma vez, antes de montar a HOME e das threads
+
+    bootTrace("fontes ok");
     brls::Application::pushActivity(new HomeActivity());
+    bootTrace("home ok");
 
     std::remove("sdmc:/switch/switch-home/memory.log");
     logMemory("inicio");
     u64 start   = armGetSystemTick();
-    int checked = 0;
+    int checked       = 0;
+    bool stableMarked = false;
     while (brls::Application::mainLoop())
     {
         // Depois de carregar capas (20 s) e depois de uso (3 min).
         u64 seconds = armTicksToNs(armGetSystemTick() - start) / 1000000000ull;
         if ((checked == 0 && seconds >= 20) || (checked == 1 && seconds >= 180))
             logMemory(checked++ == 0 ? "20s" : "3min");
+        // Reserva da thread do modo de seguranca (se ela nao abriu, a conta zera aqui).
+        if (!stableMarked && seconds >= (u64)safemode::STABLE_SECONDS)
+        {
+            stableMarked = true;
+            safemode::markStable();
+        }
     }
 
     sysapp::log("loop principal terminou (a HOME vai sair)");

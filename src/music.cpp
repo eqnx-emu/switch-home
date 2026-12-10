@@ -1,6 +1,7 @@
 // Musica de fundo: leitor de WAV em uma thread, saida pelo audout.
 
 #include "music.hpp"
+#include "i18n.hpp"
 #include "system_applet.hpp"
 
 #include <algorithm>
@@ -21,7 +22,8 @@ const size_t ALIGNED     = (BUFFER_SIZE + 0xFFF) & ~0xFFF;
 Thread g_thread;
 bool g_threadOpen = false;
 std::atomic<bool> g_quit { false };
-bool g_broken     = false; // so a thread da musica escreve depois do start
+std::atomic<bool> g_broken { false }; // so a thread da musica escreve depois do start
+UEvent g_wake;                        // acorda a thread parada (HOME voltou ou stop)
 FILE* g_file      = nullptr;
 long g_dataStart  = 0;
 long g_dataEnd    = 0;
@@ -38,10 +40,10 @@ std::string openWav(const std::string& path)
 {
     g_file = std::fopen(path.c_str(), "rb");
     if (!g_file)
-        return "Arquivo de musica nao encontrado";
+        return tr("Arquivo de musica nao encontrado");
     unsigned char header[12];
     if (std::fread(header, 1, 12, g_file) != 12 || std::memcmp(header, "RIFF", 4) || std::memcmp(header + 8, "WAVE", 4))
-        return "A musica precisa ser .wav";
+        return tr("A musica precisa ser .wav");
 
     bool fmtOk = false;
     unsigned char chunk[8];
@@ -58,7 +60,7 @@ std::string openWav(const std::string& path)
             uint32_t rate   = readU32(fmt + 4);
             uint16_t bits   = readU16(fmt + 14);
             if (format != 1 || bits != 16 || rate != 48000 || (g_channels != 1 && g_channels != 2))
-                return "Use WAV PCM 16 bits, 48000 Hz";
+                return tr("Use WAV PCM 16 bits, 48000 Hz");
             fmtOk = true;
             std::fseek(g_file, (long)(size - 16 + (size & 1)), SEEK_CUR);
         }
@@ -83,7 +85,7 @@ std::string openWav(const std::string& path)
         else
             std::fseek(g_file, (long)(size + (size & 1)), SEEK_CUR);
     }
-    return "Arquivo WAV invalido";
+    return tr("Arquivo WAV invalido");
 }
 
 // Enche um buffer com o proximo trecho (volta ao inicio no fim do arquivo).
@@ -156,7 +158,9 @@ void threadMain(void*)
                 audoutStopAudioOut();
                 running = false;
             }
-            svcSleepThread(100'000'000);
+            // Jogo na frente: dorme ate o HOME voltar (wake) em vez de acordar 10x/s.
+            // O limite de 1 s cobre uma volta que nao chamou wake.
+            waitSingle(waiterForUEvent(&g_wake), 1'000'000'000ULL);
             continue;
         }
         if (!running)
@@ -201,7 +205,7 @@ std::string start(const std::string& path)
     {
         std::fclose(g_file);
         g_file = nullptr;
-        return "Saida de audio indisponivel";
+        return tr("Saida de audio indisponivel");
     }
     audoutSetAudioOutVolume(0.5f);
     for (int i = 0; i < 2; i++)
@@ -211,7 +215,7 @@ std::string start(const std::string& path)
         {
             audoutExit();
             stop();
-            return "Sem memoria para a musica";
+            return tr("Sem memoria para a musica");
         }
         std::memset(g_memory[i], 0, ALIGNED);
         g_buffers[i]             = {};
@@ -220,18 +224,19 @@ std::string start(const std::string& path)
     }
     g_quit   = false;
     g_broken = false;
+    ueventCreate(&g_wake, true);
     if (R_FAILED(threadCreate(&g_thread, threadMain, nullptr, nullptr, 0x8000, 0x2C, -2)))
     {
         audoutExit();
         stop();
-        return "Nao foi possivel iniciar a musica";
+        return tr("Nao foi possivel iniciar a musica");
     }
     if (R_FAILED(threadStart(&g_thread)))
     {
         threadClose(&g_thread);
         audoutExit();
         stop();
-        return "Nao foi possivel iniciar a musica";
+        return tr("Nao foi possivel iniciar a musica");
     }
     g_threadOpen = true;
     return "";
@@ -242,6 +247,7 @@ void stop()
     if (g_threadOpen)
     {
         g_quit = true;
+        ueventSignal(&g_wake);
         threadWaitForExit(&g_thread);
         threadClose(&g_thread);
         g_threadOpen = false;
@@ -257,9 +263,17 @@ void stop()
     g_file = nullptr;
 }
 
+void wake()
+{
+    if (g_threadOpen)
+        ueventSignal(&g_wake);
+}
+
 bool playing()
 {
-    return g_threadOpen;
+    // Arquivo quebrado (SD removido, erro de leitura): a thread esta parada em silencio.
+    // Responder "nao" deixa o HOME reabrir a musica na proxima vez.
+    return g_threadOpen && !g_broken;
 }
 
 } // namespace music

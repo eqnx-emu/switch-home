@@ -19,9 +19,22 @@ static_assert(sizeof(TitleProfiles) == 60, "layout do SysClkTitleProfileList");
 
 bool running()
 {
-    // Registrar o nome falha com "ja registrado" (0x815) quando o servico existe.
-    Handle handle      = INVALID_HANDLE;
     SmServiceName name = smEncodeName("sys:clk");
+    // Extensao do Atmosphere no sm (AtmosphereHasService, 65100): diz se o nome
+    // ja esta registrado, numa IPC, sem registrar nada. Olhar so o processo
+    // (pm:dmnt) nao basta: logo apos o boot o sys-clk existe mas ainda nao
+    // registrou, e o smGetService ficaria esperando.
+    // So no 12.0+ (sm em TIPC, como o sm_ams do Atmosphere); abaixo disso o shim
+    // CMIF do sm nao repassa as extensoes e cai no fallback.
+    if (hosversionAtLeast(12, 0, 0))
+    {
+        u8 has = 0;
+        if (R_SUCCEEDED(tipcDispatchInOut(smGetServiceSessionTipc(), 65100, name, has)))
+            return (has & 1) != 0;
+    }
+    // Fallback: registrar o nome falha com "ja registrado" (0x815) quando o
+    // servico existe.
+    Handle handle      = INVALID_HANDLE;
     Result rc          = smRegisterService(&handle, name, false, 1);
     if (R_SUCCEEDED(rc))
     {

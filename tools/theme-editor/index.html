@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Switch Home · Editor de temas</title>
 <style>
-  :root { --cream:#f4f0e6; --ink:#1d1a14; --muted:#8a8577; --band:#d9d1bd; --surface:#e6dfcc; }
+  :root { --cream:#f4f0e6; --ink:#1d1a14; --muted:#5a554a; --band:#d9d1bd; --surface:#e6dfcc; }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: "Hanken Grotesk", system-ui, sans-serif; background: #15131a; color: #eee; display: grid; grid-template-columns: 380px 1fr; min-height: 100vh; }
   aside { padding: 24px; background: #1d1b24; overflow-y: auto; max-height: 100vh; }
@@ -69,7 +69,7 @@
   <h2>Cores</h2>
   <label>Fundo <input type="color" id="cream" value="#f4f0e6"></label>
   <label>Texto <input type="color" id="ink" value="#1d1a14"></label>
-  <label>Texto fraco <input type="color" id="muted" value="#8a8577"></label>
+  <label>Texto fraco <input type="color" id="muted" value="#5a554a"></label>
   <label>Faixa de dicas <input type="color" id="band" value="#d9d1bd"></label>
   <label>Superfícies <input type="color" id="surface" value="#e6dfcc"></label>
 
@@ -138,7 +138,7 @@ const SOUNDS = [
   ["slider_tick", "Controle deslizante"], ["slider_release", "Soltar controle"], ["honk", "Especial"],
 ];
 const DEFAULTS = {
-  light: { cream: "#f4f0e6", ink: "#1d1a14", muted: "#8a8577", band: "#d9d1bd", surface: "#e6dfcc" },
+  light: { cream: "#f4f0e6", ink: "#1d1a14", muted: "#5a554a", band: "#d9d1bd", surface: "#e6dfcc" },
   dark:  { cream: "#0a0910", ink: "#f4f0e6", muted: "#8a8590", band: "#1b1924", surface: "#24212e" },
 };
 const COLORS = ["cream", "ink", "muted", "band", "surface"];

@@ -1,5 +1,5 @@
 diff --git a/library/include/borealis/core/application.hpp b/library/include/borealis/core/application.hpp
-index 857aee54..838ded02 100644
+index 857aee54..624cb5d0 100644
 --- a/library/include/borealis/core/application.hpp
 +++ b/library/include/borealis/core/application.hpp
 @@ -147,6 +147,12 @@ class Application
@@ -15,6 +15,39 @@ index 857aee54..838ded02 100644
      inline static Style getStyle()
      {
          return brls::getStyle();
+@@ -284,6 +290,18 @@ class Application
+     static int getDeactivatedFPS();
+     static double getDeactivatedFrameTime();
+ 
++    /**
++     * Switch Home: idle rendering. When enabled, the main loop keeps reading
++     * input, running timers and sync tasks every ~16 ms, but only redraws when
++     * something asked for it (input, an animation, a timer firing, a sync task,
++     * a layout change, requestFrame()) or once per second as a safety net.
++     * Views that draw from the clock (spinners) must call requestFrame() in draw().
++     */
++    static void setIdleRendering(bool value);
++    static void requestFrame();
++    // Frames actually drawn in the last second (loop iterations: getFPS()).
++    static size_t getDrawnFPS();
++
+     static GenericEvent* getGlobalFocusChangeEvent();
+     static VoidEvent* getGlobalHintsUpdateEvent();
+     static Event<InputType>* getGlobalInputTypeChangeEvent();
+@@ -445,6 +463,13 @@ class Application
+     inline static int deactivatedFPS       = 5; // FPS 5
+     inline static int deactivatedTime      = 5000000; // 5s
+ 
++    inline static bool idleRendering  = false;
++    inline static bool frameRequested = true;
++    inline static Time lastInputTime  = 0;
++    inline static Time lastDrawTime   = 0;
++    inline static size_t drawnFrames  = 0;
++    inline static size_t drawnFPS     = 0;
++
+     inline static View* repetitionOldFocus = nullptr;
+ 
+     inline static GenericEvent globalFocusChangeEvent;
 diff --git a/library/include/borealis/core/audio.hpp b/library/include/borealis/core/audio.hpp
 index e949b6d4..f475e6ba 100644
 --- a/library/include/borealis/core/audio.hpp
@@ -101,10 +134,10 @@ index 774a954d..8ae625ca 100644
  
  #else
 diff --git a/library/include/borealis/platforms/switch/switch_audio.hpp b/library/include/borealis/platforms/switch/switch_audio.hpp
-index 8ab7bec0..27e577b7 100644
+index 8ab7bec0..0ddb6b27 100644
 --- a/library/include/borealis/platforms/switch/switch_audio.hpp
 +++ b/library/include/borealis/platforms/switch/switch_audio.hpp
-@@ -39,9 +39,15 @@ class SwitchAudioPlayer : public AudioPlayer
+@@ -39,13 +39,23 @@ class SwitchAudioPlayer : public AudioPlayer
      void suspend() override;
      void resume() override;
  
@@ -113,6 +146,8 @@ index 8ab7bec0..27e577b7 100644
    private:
      bool init   = false; // the qlaunch BFSAR is open
      bool active = false; // the Pulsar player holds audren
++    bool wanted = false; // resume() was called and suspend() was not
++    uint64_t retryAt = 0; // system tick of the next resume attempt after a failure
 +    std::string overrideDir;
 +
 +    void freeSounds();
@@ -120,8 +155,14 @@ index 8ab7bec0..27e577b7 100644
  
      PLSR_BFSAR qlaunchBfsar;
  
+     PLSR_PlayerSoundId sounds[_SOUND_MAX];
++    // Override already tried and missing/invalid: don't reopen (and re-log) on every play
++    bool overrideFailed[_SOUND_MAX] = {};
+ };
+ 
+ } //namespace brls
 diff --git a/library/lib/core/application.cpp b/library/lib/core/application.cpp
-index 48832710..13d2a309 100644
+index 48832710..b0ce3f3c 100644
 --- a/library/lib/core/application.cpp
 +++ b/library/lib/core/application.cpp
 @@ -66,8 +66,8 @@
@@ -135,7 +176,76 @@ index 48832710..13d2a309 100644
  
  namespace brls
  {
-@@ -424,7 +424,13 @@ void Application::processInput()
+@@ -218,15 +218,36 @@ bool Application::internalMainLoop()
+     // Mouse and touch
+     Application::processInput();
+ 
++    // Idle rendering (Switch Home): with nothing new to show, skip the draw.
++    // Input, timers and sync tasks still run every iteration. The highlight
++    // pulse only advances while drawing every frame, so it pauses (instead of
++    // jumping) during idle.
++    bool busy = !Application::idleRendering || Application::frameStartTime - Application::lastInputTime < 2000000;
++
+     // Animations
+ #ifndef SIMPLE_HIGHLIGHT
+-    updateHighlightAnimation();
++    if (busy)
++        updateHighlightAnimation();
+ #endif
+     Ticking::updateTickings();
+ 
+     // Render
+     View::flushLayout();
+-    Application::frame();
++    bool draw = busy || Application::frameRequested || Application::frameStartTime - Application::lastDrawTime >= 1000000;
++    if (draw)
++    {
++        Application::frameRequested = false;
++        Application::lastDrawTime   = Application::frameStartTime;
++        Application::drawnFrames++;
++        Application::frame();
++    }
++    else
++    {
++        // No swap to wait on vsync: pace the loop to ~60 Hz by hand.
++        Time spent = getCPUTimeUsec() - Application::frameStartTime;
++        if (spent < 16000)
++            std::this_thread::sleep_for(std::chrono::microseconds(16000 - spent));
++    }
+ 
+     // Run sync functions
+     Threading::performSyncTasks();
+@@ -273,6 +294,8 @@ void Application::updateFPS()
+     // update FPS every second
+     if (Application::frameStartTime - start > 1000000) {
+         Application::globalFPS = index;
++        Application::drawnFPS    = Application::drawnFrames;
++        Application::drawnFrames = 0;
+         start = Application::frameStartTime;
+         index = 0;
+     }
+@@ -307,6 +330,20 @@ void Application::processInput()
+             controllerState.buttons[i] = swapKeys[i];
+     }
+ 
++    // Idle rendering: anything held (button, stick, finger) keeps drawing.
++    {
++        bool input = !rawTouch.empty() || !currentTouchState.empty();
++        for (int i = 0; i < _BUTTON_MAX && !input; i++)
++            input = controllerState.buttons[i] || oldControllerState.buttons[i];
++        for (int i = 0; i < _AXES_MAX && !input; i++)
++            input = controllerState.axes[i] > 0.2f || controllerState.axes[i] < -0.2f;
++        if (input)
++        {
++            Application::lastInputTime  = getCPUTimeUsec();
++            Application::frameRequested = true;
++        }
++    }
++
+     std::vector<TouchState> touchState;
+     for (auto& i : rawTouch)
+     {
+@@ -424,7 +461,13 @@ void Application::processInput()
                  controllerState.repeatingButtonStop[i] = cpuTime + BUTTOM_REPEAT_TRIGGER;
  
              if (!oldControllerState.buttons[i] || repeating)
@@ -149,7 +259,7 @@ index 48832710..13d2a309 100644
          } else {
              controllerState.repeatingButtonStop[i] = 0;
          }
-@@ -667,7 +673,8 @@ bool Application::setInputType(InputType type)
+@@ -667,7 +710,8 @@ bool Application::setInputType(InputType type)
      if (type == InputType::GAMEPAD)
      {
          Application::setDrawCoursor(false);
@@ -159,7 +269,30 @@ index 48832710..13d2a309 100644
      }
  
      return true;
-@@ -922,6 +929,22 @@ void Application::giveFocus(View* view)
+@@ -902,6 +946,22 @@ size_t Application::getFPS()
+     return Application::globalFPS;
+ }
+ 
++void Application::setIdleRendering(bool value)
++{
++    Application::idleRendering  = value;
++    Application::frameRequested = true;
++}
++
++void Application::requestFrame()
++{
++    Application::frameRequested = true;
++}
++
++size_t Application::getDrawnFPS()
++{
++    return Application::drawnFPS;
++}
++
+ void Application::setLimitedFPS(size_t fps)
+ {
+     Application::limitedFrameTime = fps == 0 ? 0 : 1000000.0f / fps;
+@@ -922,6 +982,22 @@ void Application::giveFocus(View* view)
      View* oldFocus = Application::currentFocus;
      View* newFocus = view ? view->getDefaultFocus() : nullptr;
  
@@ -182,7 +315,7 @@ index 48832710..13d2a309 100644
      if (oldFocus != newFocus && newFocus != nullptr)
      {
          if (oldFocus)
-@@ -940,6 +963,26 @@ void Application::giveFocus(View* view)
+@@ -940,6 +1016,26 @@ void Application::giveFocus(View* view)
      }
  }
  
@@ -209,7 +342,7 @@ index 48832710..13d2a309 100644
  bool Application::popActivity(TransitionAnimation animation, std::function<void(void)> cb, bool free)
  {
      if (Application::activitiesStack.size() <= 1) // never pop the first activity
-@@ -969,7 +1012,13 @@ bool Application::popActivity(TransitionAnimation animation, std::function<void(
+@@ -969,7 +1065,13 @@ bool Application::popActivity(TransitionAnimation animation, std::function<void(
      {
          View* newFocus = Application::focusStack[Application::focusStack.size() - 1];
  
@@ -224,7 +357,7 @@ index 48832710..13d2a309 100644
          {
              Logger::debug("Giving focus to {}, and removing it from the focus stack", newFocus->describe());
              Application::giveFocus(newFocus);
-@@ -1013,11 +1062,10 @@ void Application::pushActivity(Activity* activity, TransitionAnimation animation
+@@ -1013,11 +1115,10 @@ void Application::pushActivity(Activity* activity, TransitionAnimation animation
      Application::blockInputs();
  
      // Focus
@@ -239,11 +372,95 @@ index 48832710..13d2a309 100644
  
      // Create the activity content view
      activity->setContentView(activity->createContentView());
+diff --git a/library/lib/core/thread.cpp b/library/lib/core/thread.cpp
+index f67fe1b4..0224d11d 100644
+--- a/library/lib/core/thread.cpp
++++ b/library/lib/core/thread.cpp
+@@ -16,6 +16,7 @@
+ 
+ #include <libretro-common/retro_timers.h>
+ 
++#include <borealis/core/application.hpp>
+ #include <borealis/core/logger.hpp>
+ #include <borealis/core/thread.hpp>
+ #include <borealis/core/thread_pool.hpp>
+@@ -172,6 +173,10 @@ void Threading::performSyncTasks()
+     m_sync_functions.clear();
+     m_sync_mutex.unlock();
+ 
++    // Idle rendering: work handed back to the UI thread may change the screen.
++    if (!local.empty())
++        Application::requestFrame();
++
+     for (auto& f : local)
+     {
+         try
+@@ -210,6 +215,7 @@ void Threading::performSyncTasks()
+ 
+         if (duration >= d.delayMilliseconds)
+         {
++            Application::requestFrame();
+             try
+             {
+                 d.func();
+diff --git a/library/lib/core/time.cpp b/library/lib/core/time.cpp
+index 38b417f5..1b04519e 100644
+--- a/library/lib/core/time.cpp
++++ b/library/lib/core/time.cpp
+@@ -14,6 +14,8 @@
+     limitations under the License.
+ */
+ 
++#include <borealis/core/animation.hpp>
++#include <borealis/core/application.hpp>
+ #include <borealis/core/time.hpp>
+ 
+ namespace brls
+@@ -59,6 +61,11 @@ void Ticking::updateTickings()
+ 
+     for (Ticking* ticking : tickings)
+     {
++        // Idle rendering: a running animation needs every frame (one-shot
++        // Timers are delays, not animations; RepeatingTimer asks when it fires).
++        if (dynamic_cast<Animatable*>(ticking))
++            Application::requestFrame();
++
+         bool run = ticking->onUpdate(delta);
+ 
+         ticking->tickCallback();
+diff --git a/library/lib/core/timer.cpp b/library/lib/core/timer.cpp
+index 4b3fe9f4..e023852e 100644
+--- a/library/lib/core/timer.cpp
++++ b/library/lib/core/timer.cpp
+@@ -14,6 +14,7 @@
+     limitations under the License.
+ */
+ 
++#include <borealis/core/application.hpp>
+ #include <borealis/core/timer.hpp>
+ 
+ namespace brls
+@@ -91,6 +92,7 @@ bool RepeatingTimer::onUpdate(Time delta)
+     {
+         this->callback();
+         this->progress = 0;
++        Application::requestFrame(); // idle rendering: the callback may change what is shown
+     }
+ 
+     return true; // never stop
 diff --git a/library/lib/core/view.cpp b/library/lib/core/view.cpp
-index 60e06842..88212567 100644
+index 60e06842..57416b9a 100644
 --- a/library/lib/core/view.cpp
 +++ b/library/lib/core/view.cpp
-@@ -1571,8 +1571,7 @@ View::~View()
+@@ -1211,6 +1211,7 @@ void View::setAlignSelf(AlignSelf alignSelf)
+ 
+ void View::invalidate()
+ {
++    Application::requestFrame(); // idle rendering: a layout change must be drawn
+     if (YGNodeHasMeasureFunc(this->ygNode))
+         YGNodeMarkDirty(this->ygNode);
+ 
+@@ -1571,8 +1572,7 @@ View::~View()
      }
  
      // Focus sanity check
@@ -254,7 +471,7 @@ index 60e06842..88212567 100644
      Application::tryDeinitFirstResponder(this);
      for (GestureRecognizer* recognizer : this->gestureRecognizers)
 diff --git a/library/lib/platforms/switch/switch_audio.cpp b/library/lib/platforms/switch/switch_audio.cpp
-index e43e9a4b..263ad7d2 100644
+index e43e9a4b..8de8f983 100644
 --- a/library/lib/platforms/switch/switch_audio.cpp
 +++ b/library/lib/platforms/switch/switch_audio.cpp
 @@ -17,6 +17,11 @@
@@ -446,16 +663,36 @@ index e43e9a4b..263ad7d2 100644
  
      // Open qlaunch BFSAR
      PLSR_RC rc = plsrBFSAROpen(bfsarPath, &this->qlaunchBfsar);
-@@ -83,7 +249,7 @@ SwitchAudioPlayer::SwitchAudioPlayer()
+@@ -83,35 +249,78 @@ SwitchAudioPlayer::SwitchAudioPlayer()
  
  void SwitchAudioPlayer::resume()
  {
 -    if (!this->init || this->active)
++    this->wanted = true;
 +    if (this->active || (!this->init && this->overrideDir.empty()))
          return;
  
      PLSR_RC rc = plsrPlayerInit();
-@@ -103,15 +269,46 @@ void SwitchAudioPlayer::suspend()
+     if (PLSR_RC_FAILED(rc))
+     {
++        // A suspended game may still hold audren; play() retries later
+         Logger::error("Unable to init Pulsar player: {:#x}", rc);
++        this->retryAt = armGetSystemTick() + armGetSystemTickFreq() * 2;
+         return;
+     }
+ 
+     this->active = true;
++
++    // Load the most used sounds now, not on the first press after resuming
++    this->load(SOUND_FOCUS_CHANGE);
++    this->load(SOUND_CLICK);
+ }
+ 
+ void SwitchAudioPlayer::suspend()
+ {
++    this->wanted = false;
+     if (!this->active)
+         return;
  
      // Sounds belong to the player instance: free them before it goes away,
      // play() loads them again on demand
@@ -472,7 +709,9 @@ index e43e9a4b..263ad7d2 100644
 -        if (this->sounds[sound] != PLSR_PLAYER_INVALID_SOUND)
 +        if (this->sounds[sound] != PLSR_PLAYER_INVALID_SOUND && this->active)
              plsrPlayerFree(this->sounds[sound]);
-         this->sounds[sound] = PLSR_PLAYER_INVALID_SOUND;
+-        this->sounds[sound] = PLSR_PLAYER_INVALID_SOUND;
++        this->sounds[sound]         = PLSR_PLAYER_INVALID_SOUND;
++        this->overrideFailed[sound] = false;
      }
 +}
  
@@ -494,18 +733,21 @@ index e43e9a4b..263ad7d2 100644
 +
 +bool SwitchAudioPlayer::loadOverride(enum Sound sound)
 +{
-+    if (this->overrideDir.empty() || OVERRIDE_NAMES[sound][0] == '\0')
++    if (this->overrideDir.empty() || OVERRIDE_NAMES[sound][0] == '\0' || this->overrideFailed[sound])
 +        return false;
 +    std::string path = this->overrideDir + OVERRIDE_NAMES[sound] + ".wav";
 +    PLSR_PlayerSoundId id = loadWavSound(path);
 +    if (id == PLSR_PLAYER_INVALID_SOUND)
++    {
++        this->overrideFailed[sound] = true;
 +        return false;
++    }
 +    this->sounds[sound] = id;
 +    return true;
  }
  
  bool SwitchAudioPlayer::load(enum Sound sound)
-@@ -125,6 +322,13 @@ bool SwitchAudioPlayer::load(enum Sound sound)
+@@ -125,6 +334,13 @@ bool SwitchAudioPlayer::load(enum Sound sound)
      if (this->sounds[sound] != PLSR_PLAYER_INVALID_SOUND)
          return true;
  
@@ -519,6 +761,19 @@ index e43e9a4b..263ad7d2 100644
      std::string soundName = SOUNDS_MAP[sound];
  
      if (soundName.empty())
+@@ -145,6 +361,12 @@ bool SwitchAudioPlayer::load(enum Sound sound)
+ 
+ bool SwitchAudioPlayer::play(enum Sound sound, float pitch)
+ {
++    // resume() failed earlier: try again, at most every 2 s
++    if (!this->active && this->wanted && armGetSystemTick() >= this->retryAt)
++    {
++        this->retryAt = armGetSystemTick() + armGetSystemTickFreq() * 2;
++        this->resume();
++    }
+     if (!this->active)
+         return false;
+ 
 diff --git a/library/lib/platforms/switch/switch_input.cpp b/library/lib/platforms/switch/switch_input.cpp
 index 890458bb..49882c54 100644
 --- a/library/lib/platforms/switch/switch_input.cpp

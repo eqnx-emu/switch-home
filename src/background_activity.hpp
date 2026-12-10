@@ -70,7 +70,7 @@ class BackgroundActivity : public brls::Activity
     uint64_t memTotal = 0, memUsed = 0, memModules = 0;
 
   private:
-    void refresh();
+    void refresh(bool readFlags = true);
     void updateRows();
     void updateDetail();
     void toggleRun(size_t index);

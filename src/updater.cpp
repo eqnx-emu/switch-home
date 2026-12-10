@@ -1,4 +1,6 @@
 #include "updater.hpp"
+#include "safe_mode.hpp"
+#include "i18n.hpp"
 #include "system_applet.hpp"
 
 #include <curl/curl.h>
@@ -167,11 +169,14 @@ struct ProgressState
     int base  = 0;   // faixa da barra que este download ocupa
     int span  = 100;
     int last  = -1;
+    const std::atomic<bool>* cancel = nullptr; // true: o curl para o download
 };
 
 int onProgress(void* user, curl_off_t total, curl_off_t now, curl_off_t, curl_off_t)
 {
     auto* state = static_cast<ProgressState*>(user);
+    if (state->cancel && state->cancel->load())
+        return 1; // CURLE_ABORTED_BY_CALLBACK
     if (total <= 0 || !state->callback || !*state->callback)
         return 0;
     int percent = state->base + (int)(now * state->span / total);
@@ -275,16 +280,33 @@ bool matchesAsset(const std::string& path, long long size, const std::string& sh
 bool swapIn(const std::string& fresh, const std::string& path, const std::string& bak, bool& hadOld)
 {
     hadOld = exists(path);
+    // O .bak antigo so e apagado depois que o novo entrou: se algo falhar no meio,
+    // ele volta e o modo de seguranca continua com a copia para voltar atras.
+    const std::string oldBak = bak + ".old";
+    bool hadBak              = false;
     if (hadOld)
     {
-        remove(bak.c_str());
+        remove(oldBak.c_str());
+        hadBak = exists(bak) && rename(bak.c_str(), oldBak.c_str()) == 0;
         if (rename(path.c_str(), bak.c_str()) != 0)
+        {
+            if (hadBak)
+                rename(oldBak.c_str(), bak.c_str());
             return false;
+        }
     }
     if (rename(fresh.c_str(), path.c_str()) == 0)
+    {
+        if (hadBak)
+            remove(oldBak.c_str());
         return true;
+    }
     if (hadOld)
+    {
         rename(bak.c_str(), path.c_str());
+        if (hadBak)
+            rename(oldBak.c_str(), bak.c_str());
+    }
     return false;
 }
 
@@ -346,14 +368,14 @@ std::string download(const std::string& url, const std::string& path, ProgressSt
 {
     FILE* file = fopen(path.c_str(), "wb");
     if (!file)
-        return "Nao foi possivel gravar no cartao SD";
+        return tr("Nao foi possivel gravar no cartao SD");
 
     CURL* curl = curl_easy_init();
     if (!curl)
     {
         fclose(file);
         remove(path.c_str());
-        return "Falha ao iniciar a rede";
+        return tr("Falha ao iniciar a rede");
     }
 
     char detail[CURL_ERROR_SIZE] = {};
@@ -381,11 +403,13 @@ std::string download(const std::string& url, const std::string& path, ProgressSt
     if (rc == CURLE_OK && status == 200 && closed)
         return "";
     remove(path.c_str());
+    if (rc == CURLE_ABORTED_BY_CALLBACK)
+        return tr(CANCELED);
     if (rc != CURLE_OK)
-        return "Download falhou (" + curlError(rc, detail) + ")";
+        return i18n::format(tr("Download falhou (%s)"), curlError(rc, detail).c_str());
     if (status != 200)
-        return "Download falhou (HTTP " + std::to_string(status) + ")";
-    return "Falha ao gravar no cartao SD";
+        return i18n::format(tr("Download falhou (HTTP %ld)"), status);
+    return tr("Falha ao gravar no cartao SD");
 }
 
 // Le os primeiros bytes para conferir o formato antes de trocar o HOME.
@@ -434,6 +458,66 @@ bool validRomfs(const std::string& path)
     return readHeader(path, &headerSize, sizeof headerSize, size) && headerSize == 0x50 && size > 64 * 1024;
 }
 
+// .nro: "NRO0" no offset 0x10.
+bool validNro(const std::string& path)
+{
+    char head[0x14] = {};
+    long size       = 0;
+    return readHeader(path, head, sizeof head, size) && std::memcmp(head + 0x10, "NRO0", 4) == 0
+        && size > 64 * 1024;
+}
+
+// GET /repos/<repo>/releases/latest. Retorna "" e preenche json, ou a mensagem de erro.
+// Precisa de um NetRequest aberto por quem chama.
+std::string latestReleaseJson(const std::string& repo, nlohmann::json& json)
+{
+    CURL* curl = curl_easy_init();
+    if (!curl)
+        return tr("Falha ao iniciar a rede");
+
+    std::string url = "https://api.github.com/repos/" + repo + "/releases/latest";
+    std::string body;
+    struct curl_slist* headers = nullptr;
+    headers = curl_slist_append(headers, "Accept: application/vnd.github+json");
+    std::string agent = userAgent();
+    char detail[CURL_ERROR_SIZE] = {};
+
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, detail);
+    curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, agent.c_str());
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeString);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+
+    CURLcode rc = curl_easy_perform(curl);
+    long status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    if (rc == CURLE_OK)
+        sysapp::log("ota: %s HTTP %ld, %zu bytes", repo.c_str(), status, body.size());
+
+    if (rc != CURLE_OK)
+    {
+        std::string error = i18n::format(tr("Sem conexao com o GitHub (%s)"), curlError(rc, detail).c_str());
+        sysapp::log("ota: curl rc=%d %s", (int)rc, error.c_str());
+        return error;
+    }
+    if (status == 404)
+        return tr("Nenhuma versao publicada ainda");
+    if (status != 200)
+        return i18n::format(tr("GitHub respondeu %ld"), status);
+
+    json = nlohmann::json::parse(body, nullptr, false);
+    if (json.is_discarded() || !json.contains("tag_name") || !json["tag_name"].is_string())
+        return tr("Resposta invalida do GitHub");
+    return "";
+}
+
 } // namespace
 
 bool isNewer(const std::string& a, const std::string& b)
@@ -479,65 +563,13 @@ Release fetchLatest()
     NetRequest net;
     if (!net.ok)
     {
-        release.error = "Sem internet: conecte o Wi-Fi e tente de novo";
+        release.error = tr("Sem internet: conecte o Wi-Fi e tente de novo");
         return release;
     }
-    CURL* curl = curl_easy_init();
-    if (!curl)
-    {
-        release.error = "Falha ao iniciar a rede";
+    nlohmann::json json;
+    release.error = latestReleaseJson(REPO, json);
+    if (!release.error.empty())
         return release;
-    }
-
-    std::string url = std::string("https://api.github.com/repos/") + REPO + "/releases/latest";
-    std::string body;
-    struct curl_slist* headers = nullptr;
-    headers = curl_slist_append(headers, "Accept: application/vnd.github+json");
-    std::string agent = userAgent();
-    char detail[CURL_ERROR_SIZE] = {};
-
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, detail);
-    curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, agent.c_str());
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeString);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
-
-    CURLcode rc = curl_easy_perform(curl);
-    long status = 0;
-    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    curl_slist_free_all(headers);
-    curl_easy_cleanup(curl);
-    if (rc == CURLE_OK)
-        sysapp::log("ota: HTTP %ld, %zu bytes", status, body.size());
-
-    if (rc != CURLE_OK)
-    {
-        release.error = "Sem conexao com o GitHub (" + curlError(rc, detail) + ")";
-        sysapp::log("ota: curl rc=%d %s", (int)rc, release.error.c_str());
-        return release;
-    }
-    if (status == 404)
-    {
-        release.error = "Nenhuma versao publicada ainda";
-        return release;
-    }
-    if (status != 200)
-    {
-        release.error = "GitHub respondeu " + std::to_string(status);
-        return release;
-    }
-
-    nlohmann::json json = nlohmann::json::parse(body, nullptr, false);
-    if (json.is_discarded() || !json.contains("tag_name") || !json["tag_name"].is_string())
-    {
-        release.error = "Resposta invalida do GitHub";
-        return release;
-    }
 
     release.version = json["tag_name"].get<std::string>();
     if (!release.version.empty() && (release.version[0] == 'v' || release.version[0] == 'V'))
@@ -576,7 +608,7 @@ Release fetchLatest()
     }
     if (release.exefsUrl.empty() || release.romfsUrl.empty())
     {
-        release.error = "A versao " + release.version + " esta incompleta no GitHub";
+        release.error = i18n::format(tr("A versao %s esta incompleta no GitHub"), release.version.c_str());
         return release;
     }
 
@@ -589,7 +621,7 @@ std::string install(const Release& release, const std::function<void(int)>& prog
     initCurl();
     NetRequest net;
     if (!net.ok)
-        return "Sem internet: conecte o Wi-Fi e tente de novo";
+        return tr("Sem internet: conecte o Wi-Fi e tente de novo");
     makeParents(EXEFS_PATH);
     makeParents(ROMFS_PATH);
 
@@ -623,7 +655,7 @@ std::string install(const Release& release, const std::function<void(int)>& prog
     {
         remove(romfsTemp.c_str());
         remove(exefsTemp.c_str());
-        return "Os arquivos baixados estao corrompidos";
+        return tr("Os arquivos baixados estao corrompidos");
     }
 
     // 3) Troca os dois. Os atuais viram .bak (exefs.nsp.bak / romfs.bin.bak) e
@@ -641,14 +673,14 @@ std::string install(const Release& release, const std::function<void(int)>& prog
             remove(romfsTemp.c_str());
             remove(exefsTemp.c_str());
             sysapp::log("ota: troca do romfs falhou");
-            return "Nao foi possivel substituir romfs.bin";
+            return tr("Nao foi possivel substituir romfs.bin");
         }
         if (!swapIn(exefsTemp, EXEFS_PATH, exefsBak, hadExefs))
         {
             remove(exefsTemp.c_str());
             swapBack(ROMFS_PATH, romfsBak, hadRomfs);
             sysapp::log("ota: troca do exefs falhou, romfs desfeito");
-            return "Nao foi possivel substituir exefs.nsp";
+            return tr("Nao foi possivel substituir exefs.nsp");
         }
 #ifdef __SWITCH__
         romfs.installed = hadRomfs; // segue com o romfs antigo (.bak) ate o reboot
@@ -663,31 +695,61 @@ bool romfsSwapping()
     return g_romfsSwapping;
 }
 
+// recover/mount rodam antes do sysapp::init (o sysapp::log ainda nao grava):
+// a mensagem vai tambem para o boot-trace.log.
+static void bootLog(const char* text)
+{
+    sysapp::log("%s", text);
+    safemode::bootTrace(text);
+}
+
 void recoverInterruptedInstall()
 {
     const std::string exefsPart = std::string(EXEFS_PATH) + ".part";
     const std::string romfsPart = std::string(ROMFS_PATH) + ".part";
     const std::string romfsBak  = std::string(ROMFS_PATH) + ".bak";
+    const std::string romfsNew  = std::string(ROMFS_PATH) + ".new";
     // Queda dentro da troca do romfs: romfs.bin ja virou .bak e o novo nao entrou.
     if (!exists(ROMFS_PATH) && exists(romfsBak) && validRomfs(romfsBak))
     {
         if (rename(romfsBak.c_str(), ROMFS_PATH) != 0)
             copyFile(romfsBak, ROMFS_PATH);
-        sysapp::log("ota: romfs.bin ausente, .bak devolvido");
+        bootLog("ota: romfs.bin ausente, .bak devolvido");
     }
-    if (!exists(exefsPart))
-        return;
-    // Os dois .part existem: o OTA caiu antes de trocar qualquer coisa.
-    // So o exefs.part: o romfs ja foi trocado e o exefs nao -> desfaz o romfs.
-    if (!exists(romfsPart) && exists(romfsBak) && validRomfs(romfsBak))
+    if (exists(exefsPart))
     {
-        remove(ROMFS_PATH);
-        if (rename(romfsBak.c_str(), ROMFS_PATH) != 0)
-            copyFile(romfsBak, ROMFS_PATH);
-        sysapp::log("ota: instalacao interrompida, romfs antigo devolvido");
+        // Os dois .part existem: o OTA caiu antes de trocar qualquer coisa.
+        // So o exefs.part: o romfs ja foi trocado e o exefs nao -> desfaz o romfs.
+        if (!exists(romfsPart) && exists(romfsBak) && validRomfs(romfsBak))
+        {
+            remove(ROMFS_PATH);
+            if (rename(romfsBak.c_str(), ROMFS_PATH) != 0)
+                copyFile(romfsBak, ROMFS_PATH);
+            bootLog("ota: instalacao interrompida, romfs antigo devolvido");
+        }
+        remove(exefsPart.c_str());
+        remove(romfsPart.c_str());
     }
-    remove(exefsPart.c_str());
-    remove(romfsPart.c_str());
+    // Instalacao pelo PC/FTP: com a HOME rodando o romfs.bin fica aberto e nao da para
+    // trocar; quem instala deixa romfs.bin.new e ele entra aqui, antes de montar (e
+    // depois da recuperacao do OTA, que nao pode desfazer esta troca). O atual vira
+    // .bak (par do exefs.nsp.bak, para o modo de seguranca).
+    if (exists(romfsNew))
+    {
+        bool hadOld = false;
+        if (!validRomfs(romfsNew))
+        {
+            remove(romfsNew.c_str());
+            bootLog("ftp: romfs.bin.new invalido, apagado");
+        }
+        else if (swapIn(romfsNew, ROMFS_PATH, romfsBak, hadOld))
+            bootLog("ftp: romfs.bin.new instalado");
+        else
+        {
+            remove(romfsNew.c_str()); // nao tenta de novo a cada boot
+            bootLog("ftp: troca do romfs.bin.new falhou, apagado");
+        }
+    }
 }
 
 bool mountInstalledRomfs()
@@ -700,12 +762,74 @@ bool mountInstalledRomfs()
     if (exists(bak) && validRomfs(bak) && R_SUCCEEDED(romfsMountFromFsdev(bak.c_str(), 0, "romfs")))
     {
         sysapp::log("romfs: usando %s", bak.c_str());
+        safemode::bootTrace("romfs: usando romfs.bin.bak");
         return true;
     }
     return false;
 #else
     return true;
 #endif
+}
+
+std::string installNroAsset(const std::string& repo, const std::string& assetName, const std::string& path,
+    const std::function<void(int)>& progress, const std::atomic<bool>* cancel)
+{
+    initCurl();
+    NetRequest net;
+    if (!net.ok)
+        return tr("Sem internet: conecte o Wi-Fi e tente de novo");
+
+    nlohmann::json json;
+    std::string error = latestReleaseJson(repo, json);
+    if (!error.empty())
+        return error;
+
+    std::string url, sha;
+    long long size = -1;
+    if (json.contains("assets") && json["assets"].is_array())
+    {
+        for (auto& asset : json["assets"])
+        {
+            if (!asset.is_object() || asset.value("name", "") != assetName)
+                continue;
+            url  = asset.value("browser_download_url", "");
+            size = (asset.contains("size") && asset["size"].is_number_integer()) ? asset["size"].get<long long>() : -1;
+            if (asset.contains("digest") && asset["digest"].is_string())
+            {
+                std::string digest = asset["digest"].get<std::string>();
+                if (digest.rfind("sha256:", 0) == 0 && digest.size() == 7 + 64)
+                    sha = digest.substr(7);
+            }
+            break;
+        }
+    }
+    if (url.empty())
+        return i18n::format(tr("A ultima versao no GitHub nao tem o %s"), assetName.c_str());
+    if (cancel && cancel->load())
+        return tr(CANCELED);
+
+    makeParents(path);
+    const std::string part = path + ".part";
+    ProgressState state;
+    state.callback = &progress;
+    state.cancel   = cancel;
+    error          = download(url, part, state);
+    if (!error.empty())
+        return error;
+    if (!matchesAsset(part, size, sha) || !validNro(part))
+    {
+        remove(part.c_str());
+        return tr("O arquivo baixado esta corrompido");
+    }
+    // Ninguem roda este .nro agora (ele nao existia ou e reinstalacao): troca direto.
+    remove(path.c_str());
+    if (rename(part.c_str(), path.c_str()) != 0)
+    {
+        remove(part.c_str());
+        return tr("Falha ao gravar no cartao SD");
+    }
+    sysapp::log("ota: %s instalado em %s", assetName.c_str(), path.c_str());
+    return "";
 }
 
 } // namespace updater

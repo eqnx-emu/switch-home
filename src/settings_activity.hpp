@@ -43,7 +43,7 @@ class SettingsActivity : public brls::Activity
 
     void section(const std::string& title);
     void addRow(const std::string& title, std::function<std::string()> read, std::function<void()> action);
-    void addToggle(const std::string& title, std::function<bool()> get, std::function<void(bool)> set);
+    void addToggle(const std::string& title, std::function<int()> get, std::function<void(bool)> set);
     void refresh();
     void toast(const std::string& text);
 
@@ -51,6 +51,7 @@ class SettingsActivity : public brls::Activity
     void buildConsole();
     void buildSleep();
     void buildUpdates();
+    void buildLock();
     void buildHome();
     void buildInfo();
 };

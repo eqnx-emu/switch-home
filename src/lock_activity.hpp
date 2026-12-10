@@ -10,6 +10,11 @@
 #include <string>
 #include <vector>
 
+namespace pin
+{
+class PinPad;
+}
+
 struct LockInfo
 {
     std::string userName;
@@ -32,6 +37,7 @@ class LockActivity : public brls::Activity
 
     brls::View* createContentView() override;
     // Botao HOME: sai do bloqueio na hora. false se outra tela esta por cima dele.
+    // Com PIN, so sai depois do PIN certo (o HOME e engolido e devolve true).
     bool unlockNow();
     // Comeca todo preto (bloqueio criado antes de dormir: a tela so "apaga").
     void setDark();
@@ -65,6 +71,10 @@ class LockActivity : public brls::Activity
     brls::Label* date    = nullptr;
     brls::Label* status  = nullptr;
     class LockDots* dots = nullptr;
+    // PIN ligado (lido ao montar a tela): teclado no lugar de "Aperte A tres vezes".
+    bool pinMode          = false;
+    bool pinPassed        = false;
+    pin::PinPad* pinPad   = nullptr;
 
     void tick();
     void press();

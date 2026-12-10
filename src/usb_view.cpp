@@ -1,4 +1,5 @@
 #include "usb_view.hpp"
+#include "i18n.hpp"
 
 #include <atomic>
 #include <cstdlib>
@@ -18,6 +19,7 @@ const size_t CHUNK    = 0x80000; // 512 KB por envio, alinhado a pagina
 Thread g_thread;
 bool g_open = false;
 std::atomic<bool> g_quit { false };
+UEvent g_stop; // acorda a thread na hora quando o HOME manda parar
 
 bool cableReady()
 {
@@ -75,14 +77,50 @@ void threadMain(void*)
             svcSleepThread(500'000'000);
             continue;
         }
-        bool got = false;
+        bool got     = false;
+        bool unplug  = false;
+        bool wasConn = cableReady();
+        // Espera o pedido do PC, uma mudanca no cabo ou o stop, em vez de acordar e
+        // perguntar o estado do USB 5 vezes por segundo o jogo inteiro.
+        Event* stateEvent = usbDsGetStateChangeEvent();
         while (!g_quit)
         {
-            if (R_SUCCEEDED(eventWait(readDone, 200'000'000)))
+            s32 index = -1;
+            Result rc = stateEvent
+                ? waitMulti(&index, 2'000'000'000ULL, waiterForEvent(readDone), waiterForUEvent(&g_stop),
+                      waiterForEvent(stateEvent))
+                : waitMulti(&index, 200'000'000ULL, waiterForEvent(readDone), waiterForUEvent(&g_stop));
+            if (R_SUCCEEDED(rc) && index == 0)
             {
                 got = true;
                 break;
             }
+            if (g_quit)
+                break;
+            if (R_SUCCEEDED(rc) && index == 2 && stateEvent)
+                eventClear(stateEvent);
+            // Cabo saiu com a leitura pendente: essa leitura nunca termina, nem depois
+            // de religar. Recomeca o USB (como na falha de envio) para o PC voltar a ver.
+            bool connected = cableReady();
+            if (wasConn && !connected)
+            {
+                unplug = true;
+                break;
+            }
+            wasConn = connected;
+        }
+        if (unplug)
+        {
+            usbCommsExit();
+            while (!g_quit && R_FAILED(usbCommsInitialize()))
+                svcSleepThread(500'000'000);
+            if (g_quit)
+            {
+                usbOpen = false;
+                break;
+            }
+            readDone = usbCommsGetReadCompletionEvent(0);
+            continue;
         }
         if (!got)
             break; // a leitura pendente e cancelada pelo usbCommsExit abaixo
@@ -142,16 +180,18 @@ std::string start()
     if (g_open && !g_quit)
         return "";
     if (g_open && !reap(200'000'000))
-        return "Tela no PC ainda fechando, tente de novo";
+        return tr("Tela no PC ainda fechando, tente de novo");
     if (R_FAILED(usbCommsInitialize()))
-        return "USB ocupado (feche DBI/Goldleaf e tente de novo)";
+        return tr("USB ocupado (feche DBI/Goldleaf e tente de novo)");
     g_quit = false;
-    // Core 1: captura e envio nao disputam o core da interface.
+    ueventCreate(&g_stop, false); // fica aceso depois do stop: toda espera seguinte sai
+    // Core 1, fora do core da interface (o npdm do HOME so libera 0-2, sem core 3).
+    // A prioridade 0x2D, abaixo da main dos jogos, e o que protege o jogo.
     if (R_FAILED(threadCreate(&g_thread, threadMain, nullptr, nullptr, 0x8000, 0x2D, 1))
         && R_FAILED(threadCreate(&g_thread, threadMain, nullptr, nullptr, 0x8000, 0x2D, -2)))
     {
         usbCommsExit();
-        return "Nao foi possivel iniciar a tela no PC";
+        return tr("Nao foi possivel iniciar a tela no PC");
     }
     g_open = true;
     threadStart(&g_thread);
@@ -168,7 +208,8 @@ void stop()
         return;
     }
     g_quit = true;
-    // Todas as esperas da thread checam g_quit a cada 200 ms.
+    ueventSignal(&g_stop);
+    // A espera do pedido sai na hora (g_stop); as outras checam g_quit a cada 200 ms.
     reap(1'000'000'000);
 }
 

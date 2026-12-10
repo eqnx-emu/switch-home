@@ -2,15 +2,19 @@
 
 #include "system_applet.hpp"
 #include "ecs_server.hpp"
+#include "i18n.hpp"
 #include "updater.hpp"
 #include "../loader/loader_input.h"
 
 #include <borealis/core/logger.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <malloc.h>
+#include <vector>
+#include <borealis/core/thread.hpp>
 #include <switch/applets/album_la.h>
 #include <switch/applets/libapplet.h>
 #include <switch/applets/mii_la.h>
@@ -72,7 +76,7 @@ const u32 SELECTED_USER_MAGIC = 0xC79497CA;
 
 Callbacks g_callbacks;
 bool g_home        = false;
-bool g_foreground  = true;
+std::atomic<bool> g_foreground { true }; // a thread da musica le (inForeground)
 
 AppletApplication g_app = {};
 bool g_appOpen          = false;
@@ -83,11 +87,19 @@ std::string g_appNro;          // homebrew rodando no lugar do jogo g_appId (vaz
 AppletHolder g_holder = {};
 bool g_holderOpen     = false;
 bool g_holderLoader   = false; // o applet aberto e o nosso carregador de homebrew
+u64 g_holderExitAt    = 0;     // HOME pediu a saida do applet (tick); 0 = nao pediu
 
 Event g_generalEvent = {};
 bool g_generalReady  = false;
 
 u64 g_captureTick    = 0; // botao de captura apertado e ainda sem resposta do sistema
+std::atomic<bool> g_capturing { false }; // captura do fallback rodando fora da tela
+
+// Fechamento sem travar a tela (closeApplicationAsync): 1 = pediu para sair,
+// 2 = terminate enviado. O pump confere a cada quadro.
+int g_closeStage    = 0;
+u64 g_closeDeadline = 0;
+std::vector<std::function<void(bool)>> g_closeDone;
 
 bool g_pmReady       = false; // pm:dmnt aberto (confere se o jogo ainda existe)
 
@@ -104,22 +116,52 @@ bool g_gcFailReady   = false;
 // Registro curto do ciclo do jogo no SD (diagnostico de "jogo fechou sozinho").
 Mutex g_traceLock; // o log do borealis tambem escreve aqui, de outras threads
 
+// O arquivo fica aberto: abrir e fechar no SD a cada linha custava caro justo na volta
+// do jogo e no sono. Cada linha ainda vai para o cartao na hora (fflush), para a pista
+// sobreviver a uma queda da HOME.
+FILE* g_traceFile = nullptr;
+long g_traceSize  = 0;
+
+void traceCloseLocked()
+{
+    if (g_traceFile)
+        std::fclose(g_traceFile);
+    g_traceFile = nullptr;
+    g_traceSize = 0;
+}
+
 void trace(const char* fmt, ...)
 {
     mutexLock(&g_traceLock);
-    FILE* f = std::fopen("sdmc:/switch/switch-home/applet.log", "a");
-    if (!f)
+    if (!g_traceFile)
     {
-        mutexUnlock(&g_traceLock);
-        return;
+        g_traceFile = std::fopen("sdmc:/switch/switch-home/applet.log", "a");
+        if (!g_traceFile)
+        {
+            mutexUnlock(&g_traceLock);
+            return;
+        }
+        std::setvbuf(g_traceFile, nullptr, _IOFBF, 4096);
+        std::fseek(g_traceFile, 0, SEEK_END);
+        g_traceSize = std::ftell(g_traceFile);
     }
-    std::fprintf(f, "%8.2f ", armTicksToNs(armGetSystemTick()) / 1e9);
+    int written = std::fprintf(g_traceFile, "%8.2f ", armTicksToNs(armGetSystemTick()) / 1e9);
     va_list args;
     va_start(args, fmt);
-    std::vfprintf(f, fmt, args);
+    written += std::vfprintf(g_traceFile, fmt, args);
     va_end(args);
-    std::fputc('\n', f);
-    std::fclose(f);
+    std::fputc('\n', g_traceFile);
+    std::fflush(g_traceFile);
+    if (written > 0)
+        g_traceSize += written + 1;
+    // Limite de tamanho: o console pode ficar dias ligado sem reiniciar (o log so e
+    // apagado no boot). Passou de 1 MB, vira applet.old.log e comeca um novo.
+    if (g_traceSize > 1024 * 1024)
+    {
+        traceCloseLocked();
+        std::remove("sdmc:/switch/switch-home/applet.old.log");
+        std::rename("sdmc:/switch/switch-home/applet.log", "sdmc:/switch/switch-home/applet.old.log");
+    }
     mutexUnlock(&g_traceLock);
 }
 
@@ -151,6 +193,63 @@ void releaseApp()
     g_appOpen = false;
     g_appId   = 0;
     g_exitRecheckUntil = 0;
+}
+
+void finishClose()
+{
+    // Sem pm:dmnt nao da para confirmar: conta como saiu (jeito antigo).
+    bool gone       = !g_pmReady || !appProcessAlive();
+    g_closeStage    = 0;
+    g_closeDeadline = 0;
+    releaseApp();
+    // Os avisos rodam no proximo quadro, nunca aqui dentro: o closeApplication
+    // sincrono (abrir outro jogo durante o fechamento) tambem chega ate aqui, e
+    // mexer na fileira no meio da abertura destruiria a capa que ela usa.
+    auto done = std::move(g_closeDone);
+    g_closeDone.clear();
+    if (!done.empty())
+        brls::sync([done, gone] {
+            for (auto& cb : done)
+                if (cb)
+                    cb(gone);
+        });
+}
+
+// Acompanha o fechamento pedido por closeApplicationAsync (thread da tela, todo quadro).
+// Mesma regra do closeApplication: so solta o handle quando o processo sumiu de
+// verdade; sem pm:dmnt, o evento de estado conta como saida (jeito antigo).
+void pollClose()
+{
+    if (!g_closeStage)
+        return;
+    if (!g_appOpen)
+    {
+        finishClose();
+        return;
+    }
+    bool fired = R_SUCCEEDED(eventWait(&g_app.StateChangedEvent, 0));
+    if (fired)
+        eventClear(&g_app.StateChangedEvent);
+    bool gone = g_pmReady ? !appProcessAlive() : fired;
+    if (fired || gone)
+        trace("close: evento=%d vivo=%d", fired, !gone);
+    if (gone)
+    {
+        finishClose();
+        return;
+    }
+    if (armGetSystemTick() < g_closeDeadline)
+        return;
+    if (g_closeStage == 1)
+    {
+        trace("close: tempo esgotado, terminate");
+        appletApplicationTerminate(&g_app);
+        g_closeStage    = 2;
+        g_closeDeadline = armGetSystemTick() + armNsToTicks(5000000000ULL);
+        return;
+    }
+    trace("close: terminate sem resposta, solta o handle");
+    finishClose();
 }
 
 // Pede a tela. O HOME so volta a desenhar quando o sistema confirma
@@ -188,7 +287,7 @@ void startSleep()
         return; // ja vai dormir
     g_sleeping    = true;
     g_appWasFront = g_appOpen && !g_foreground && !g_holderOpen;
-    trace("sleep fg=%d app=%d holder=%d", g_foreground, g_appOpen, g_holderOpen);
+    trace("sleep fg=%d app=%d holder=%d", (int)g_foreground.load(), g_appOpen, g_holderOpen);
     if (!g_callbacks.sleeping || g_holderOpen)
     {
         appletStartSleepSequence(true);
@@ -203,8 +302,10 @@ void startSleep()
     lockThenSleep();
 }
 
-// Fallback do botao de captura: copia a tela e grava no Album.
-void captureScreen()
+// Fallback do botao de captura: copia a tela e grava no Album. Roda numa thread
+// de trabalho (copiar + gravar 3,6 MB travava a tela por um instante); o aviso
+// volta para a thread da tela pelo brls::sync.
+void captureWork()
 {
     const size_t size = 1280 * 720 * 4;
     void* buffer      = memalign(0x1000, size);
@@ -227,29 +328,45 @@ void captureScreen()
         }
     }
     std::free(buffer);
+    std::string text;
     if (R_FAILED(rc))
-    {
-        char text[64];
-        std::snprintf(text, sizeof text, "Captura falhou (0x%x)", (unsigned)rc);
-        toast(text);
-    }
+        text = i18n::format(tr("Captura falhou (0x%x)"), (unsigned)rc);
     else
-        toast("Captura salva no Album");
+        text = tr("Captura salva no Album");
+    brls::sync([text] { toast(text); });
+}
+
+void captureScreen()
+{
+    if (g_capturing.exchange(true))
+        return; // uma por vez: apertar de novo durante a gravacao nao empilha
+    brls::async([] {
+        captureWork();
+        g_capturing = false;
+    });
 }
 
 void handleHomeButton()
 {
     if (g_holderOpen)
     {
-        appletHolderRequestExitOrTerminate(&g_holder, 10000000000ULL);
+        // Pede a saida e volta na hora (antes esperava ate 10 s parado aqui, sem ler
+        // mensagens). O pump fecha o holder quando o applet sai, ou o termina se ele
+        // nao sair em 10 s. HOME de novo durante a espera nao pede outra vez.
+        if (!g_holderExitAt)
+        {
+            trace("HOME: pede saida do applet");
+            appletHolderRequestExit(&g_holder);
+            g_holderExitAt = armGetSystemTick();
+        }
         return;
     }
-    trace("HOME fg=%d app=%d", g_foreground, g_appOpen);
+    trace("HOME fg=%d app=%d", (int)g_foreground.load(), g_appOpen);
     if (!g_foreground)
         takeForeground();
     else if (g_callbacks.homePressed && g_callbacks.homePressed())
         return; // a tela de bloqueio tratou (e retoma o jogo se for o caso)
-    else if (g_appOpen)
+    else if (g_appOpen && !g_closeStage)
         resumeApplication(); // HOME no HOME volta para o jogo, como no original
 }
 
@@ -257,6 +374,9 @@ void handleGeneralChannel()
 {
     if (!g_generalReady || R_FAILED(eventWait(&g_generalEvent, 0)))
         return;
+    // Limpa antes de esvaziar o canal (o que chegar depois acende de novo): aceso,
+    // o laco de segundo plano (waitBackground) acordaria sem parar.
+    eventClear(&g_generalEvent);
     AppletStorage storage;
     while (R_SUCCEEDED(appletPopFromGeneralChannel(&storage)))
     {
@@ -291,7 +411,7 @@ void handleGeneralChannel()
 bool handleMessage(u32 msg)
 {
     if (msg != MsgCaptureShort && msg != MsgScreenShotTaken)
-        trace("msg %u fg=%d app=%d", msg, g_foreground, g_appOpen);
+        trace("msg %u fg=%d app=%d", msg, (int)g_foreground.load(), g_appOpen);
     switch (msg)
     {
         case MsgChangeIntoForeground:
@@ -303,6 +423,9 @@ bool handleMessage(u32 msg)
             // (jogo ou applet aberto), para nunca congelar com a tela visivel.
             break;
         case MsgApplicationExited:
+            // Fechamento em andamento: quem solta o handle e chama o aviso e o pollClose.
+            if (g_closeStage)
+                break;
             // Pode ser o aviso atrasado do jogo anterior (closeApplication espera
             // sem ler mensagens e o "Fechar e abrir" ja abriu outro): com o jogo
             // atual vivo, ignora. Se sair de verdade, o StateChanged solta depois.
@@ -375,7 +498,7 @@ bool pump()
             return false;
     }
     handleGeneralChannel();
-
+    pollClose();
 
     // Jogo fechou sem mandar ApplicationExited (ex.: erro): solta o handle e volta.
     // O evento tambem pode acender em troca de estado (ex.: HOME suspendeu o jogo);
@@ -385,7 +508,7 @@ bool pump()
     bool recheck = g_exitRecheckUntil && armGetSystemTick() < g_exitRecheckUntil;
     if (!recheck)
         g_exitRecheckUntil = 0;
-    if (g_appOpen && (recheck || appletApplicationCheckFinished(&g_app)))
+    if (g_appOpen && !g_closeStage && (recheck || appletApplicationCheckFinished(&g_app)))
     {
         if (appProcessAlive())
         {
@@ -405,9 +528,20 @@ bool pump()
         }
     }
 
+    // Applet nao saiu 10 s depois do HOME: termina (o que o RequestExitOrTerminate
+    // fazia, mas sem parar a tela esperando).
+    if (g_holderOpen && g_holderExitAt && !appletHolderCheckFinished(&g_holder)
+        && armTicksToNs(armGetSystemTick() - g_holderExitAt) > 10000000000ULL)
+    {
+        trace("applet nao saiu: terminate");
+        appletHolderTerminate(&g_holder);
+        g_holderExitAt = 0; // o bloco abaixo fecha o holder quando o processo acabar
+    }
+
     // hbmenu/Album fechado: o HOME volta para a frente sozinho.
     if (g_holderOpen && appletHolderCheckFinished(&g_holder))
     {
+        g_holderExitAt = 0;
         appletHolderJoin(&g_holder);
         appletHolderClose(&g_holder);
         g_holderOpen = false;
@@ -476,6 +610,49 @@ bool pump()
     return true;
 }
 
+// Com o jogo na frente: dorme ate um evento do sistema que o pump trata, em vez de
+// acordar 20 vezes por segundo. Com um prazo pendente (fechar jogo, dormir, captura,
+// pedido de tela) volta a conferir a cada 50 ms, como antes.
+void waitBackground()
+{
+    Waiter waiters[6];
+    s32 count         = 0;
+    waiters[count++]  = waiterForEvent(appletGetMessageEvent());
+    if (g_generalReady)
+        waiters[count++] = waiterForEvent(&g_generalEvent);
+    if (g_recordReady)
+        waiters[count++] = waiterForEvent(&g_recordEvent);
+    if (g_gcFailReady)
+        waiters[count++] = waiterForEvent(&g_gcFailEvent);
+    if (g_holderOpen)
+        waiters[count++] = waiterForEvent(&g_holder.StateChangedEvent);
+    // Durante o fechamento ou a reconferencia o evento fica aceso de proposito
+    // (o pump nao o limpa): esperar nele seria um laco sem pausa. O prazo cobre.
+    if (g_appOpen && !g_closeStage && !g_exitRecheckUntil)
+        waiters[count++] = waiterForEvent(&g_app.StateChangedEvent);
+
+    bool deadline = g_closeStage || g_exitRecheckUntil || g_holderExitAt || g_sleepPending || g_sleepAt
+        || g_captureTick || g_fgRequestAt || g_wakePending;
+    u64 timeout = deadline ? 50000000ULL : 1000000000ULL;
+
+    // Protecao: um evento que fique aceso sem ninguem limpar faria o waitObjects
+    // voltar na hora, sem parar. Tres voltas instantaneas seguidas: pausa de 50 ms.
+    static int instant = 0;
+    if (instant >= 3)
+    {
+        instant = 0;
+        svcSleepThread(50000000ULL);
+        return;
+    }
+    u64 from  = armGetSystemTick();
+    s32 index = -1;
+    Result rc = waitObjects(&index, waiters, count, timeout);
+    if (R_SUCCEEDED(rc) && armTicksToNs(armGetSystemTick() - from) < 1000000ULL)
+        instant++;
+    else
+        instant = 0;
+}
+
 // Substitui o appletMainLoop do borealis. Enquanto um jogo ou applet esta na frente,
 // segura o laco aqui (sem desenhar) e so confere as mensagens.
 bool mainLoopHook()
@@ -487,9 +664,14 @@ bool mainLoopHook()
     while (!g_foreground)
     {
         if (!waited)
+        {
             waitFrom = armGetSystemTick();
+            // Cedeu a tela: o HOME solta o audio (efeitos) enquanto o jogo roda.
+            if (g_callbacks.hidden)
+                g_callbacks.hidden();
+        }
         waited = true;
-        waitSingle(waiterForEvent(appletGetMessageEvent()), 50000000ULL);
+        waitBackground();
         if (!pump())
             return false;
     }
@@ -528,7 +710,12 @@ void init(const Callbacks& callbacks)
     if (!g_home)
         return;
 
-    std::remove("sdmc:/switch/switch-home/applet.log");
+    // Guarda o log do boot anterior: se a HOME caiu (e o am junto), a pista fica nele.
+    mutexLock(&g_traceLock);
+    traceCloseLocked();
+    mutexUnlock(&g_traceLock);
+    std::remove("sdmc:/switch/switch-home/applet.prev.log");
+    std::rename("sdmc:/switch/switch-home/applet.log", "sdmc:/switch/switch-home/applet.prev.log");
     g_pmReady = R_SUCCEEDED(pmdmntInitialize());
     trace("init pm=%d", g_pmReady);
 
@@ -542,19 +729,30 @@ void init(const Callbacks& callbacks)
     brls_switch_main_loop_hook = mainLoopHook;
 }
 
+// Jogo fechando (closeApplicationAsync) ja conta como fechado para a tela.
 bool appRunning()
 {
-    return g_appOpen;
+    return g_appOpen && !g_closeStage;
 }
 
 uint64_t runningProgramId()
 {
-    return g_appOpen && g_appNro.empty() ? g_appId : 0;
+    return appRunning() && g_appNro.empty() ? g_appId : 0;
+}
+
+bool appClosing()
+{
+    return g_appOpen && g_closeStage;
+}
+
+uint64_t closingProgramId()
+{
+    return g_appOpen && g_closeStage && g_appNro.empty() ? g_appId : 0;
 }
 
 std::string runningHomebrew()
 {
-    return g_appOpen ? g_appNro : std::string();
+    return appRunning() ? g_appNro : std::string();
 }
 
 namespace
@@ -672,7 +870,7 @@ Result launchApplication(uint64_t programId, const AccountUid* uid)
 
 Result resumeApplication()
 {
-    if (!g_appOpen)
+    if (!g_appOpen || g_closeStage)
         return MAKERESULT(Module_Libnx, LibnxError_NotFound);
     appletUnlockForeground();
     Result rc = appletApplicationRequestForApplicationToGetForeground(&g_app);
@@ -681,8 +879,39 @@ Result resumeApplication()
     return rc;
 }
 
+void closeApplicationAsync(std::function<void(bool)> done)
+{
+    if (!g_appOpen)
+    {
+        if (done)
+            done(true);
+        return;
+    }
+    g_closeDone.push_back(std::move(done));
+    if (g_closeStage)
+        return; // ja fechando: so espera junto
+    trace("close async %016lx", g_appId);
+    appletApplicationTerminateAllLibraryApplets(&g_app);
+    eventClear(&g_app.StateChangedEvent);
+    appletApplicationRequestExit(&g_app);
+    g_closeStage    = 1;
+    g_closeDeadline = armGetSystemTick() + armNsToTicks(15000000000ULL);
+}
+
 void closeApplication()
 {
+    if (g_closeStage)
+    {
+        // Fechamento sem travar ja em andamento (ex.: "Fechar e abrir" logo depois de
+        // "Fechar software"): espera ele terminar, no maximo o que falta do prazo.
+        while (g_closeStage)
+        {
+            pollClose();
+            if (g_closeStage)
+                svcSleepThread(50000000ULL);
+        }
+        return;
+    }
     if (!g_appOpen)
         return;
     // O StateChangedEvent tambem acende em troca de estado (ex.: suspensao): so solta
@@ -812,18 +1041,35 @@ bool inForeground()
     return g_foreground;
 }
 
-Result launchHomebrew(const std::string& nroPath)
+// Preenche o pedido do carregador. Com args, a linha de comando inteira vira
+// "\"<caminho>\" <args>" (argv[0] e o proprio .nro, como no hbmenu).
+static bool fillLoaderInput(ShLoaderInput& input, const std::string& nroPath, const std::string& args)
+{
+    input       = {};
+    input.magic = SH_LOADER_MAGIC;
+    if (nroPath.size() >= sizeof input.nro_path)
+        return false;
+    std::snprintf(input.nro_path, sizeof input.nro_path, "%s", nroPath.c_str());
+    if (!args.empty())
+    {
+        std::string argv = "\"" + nroPath + "\" " + args;
+        if (argv.size() >= sizeof input.nro_argv)
+            return false;
+        std::snprintf(input.nro_argv, sizeof input.nro_argv, "%s", argv.c_str());
+    }
+    return true;
+}
+
+Result launchHomebrew(const std::string& nroPath, const std::string& args)
 {
     if (!g_home)
         return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
     if (g_holderOpen)
         return MAKERESULT(Module_Libnx, LibnxError_AlreadyInitialized);
 
-    ShLoaderInput input = {};
-    input.magic         = SH_LOADER_MAGIC;
-    if (nroPath.size() >= sizeof input.nro_path)
+    ShLoaderInput input;
+    if (!fillLoaderInput(input, nroPath, args))
         return MAKERESULT(Module_Libnx, LibnxError_BadInput);
-    std::snprintf(input.nro_path, sizeof input.nro_path, "%s", nroPath.c_str());
 
     // O exefs do Album passa a ser o nosso carregador (romfs:/loader) so nesta abertura.
     // Durante a troca do OTA o romfs esta desmontado: nao abre agora.
@@ -860,18 +1106,17 @@ Result launchHomebrew(const std::string& nroPath)
     return 0;
 }
 
-Result launchHomebrewAsApplication(const std::string& nroPath, uint64_t hostId, const AccountUid* uid)
+Result launchHomebrewAsApplication(const std::string& nroPath, uint64_t hostId, const AccountUid* uid,
+    const std::string& args)
 {
     if (!g_home)
         return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
     if (!hostId)
         return MAKERESULT(Module_Libnx, LibnxError_NotFound);
 
-    ShLoaderInput input = {};
-    input.magic         = SH_LOADER_MAGIC;
-    if (nroPath.size() >= sizeof input.nro_path)
+    ShLoaderInput input;
+    if (!fillLoaderInput(input, nroPath, args))
         return MAKERESULT(Module_Libnx, LibnxError_BadInput);
-    std::snprintf(input.nro_path, sizeof input.nro_path, "%s", nroPath.c_str());
 
     // Durante a troca do OTA o romfs esta desmontado: recusa antes de fechar o jogo.
     if (updater::romfsSwapping())

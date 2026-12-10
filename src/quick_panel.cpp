@@ -6,6 +6,7 @@
 #include "sysclk.hpp"
 #include "system_applet.hpp"
 #include "ui.hpp"
+#include "i18n.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -73,6 +74,7 @@ class SliderBar : public brls::View
 struct PanelState
 {
     bool lbl = false, aud = false;
+    bool lblDirty    = false; // so grava o brilho se algo mudou (evita escrita a cada fechar)
     float brightness = 0.5f;
     bool autoBright  = false;
     AudioTarget target = AudioTarget_Speaker;
@@ -92,7 +94,7 @@ std::string mhzShort(uint32_t hz)
     char text[16];
     uint32_t tenth = (hz % 1000000) / 100000;
     if (tenth)
-        std::snprintf(text, sizeof text, "%u,%u", (unsigned)(hz / 1000000), (unsigned)tenth);
+        std::snprintf(text, sizeof text, i18n::english() ? "%u.%u" : "%u,%u", (unsigned)(hz / 1000000), (unsigned)tenth);
     else
         std::snprintf(text, sizeof text, "%u", (unsigned)(hz / 1000000));
     return text;
@@ -120,6 +122,7 @@ void HomeActivity::openPerformance()
                 name = game.title;
                 break;
             }
+    perfCache.clear(); // o perfil pode mudar nesta tela: o selo DESEMPENHO rele depois
     brls::Application::pushActivity(new PerformanceActivity(id, name));
 }
 
@@ -167,14 +170,14 @@ void HomeActivity::openQuickPanel()
     auto* head = new brls::Box(brls::Axis::ROW);
     head->setAlignItems(brls::AlignItems::CENTER);
     head->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
-    head->addView(makeLabel("PAINEL RAPIDO", DISPLAY_BOLD, 36, INK));
+    head->addView(makeLabel(tr("PAINEL RAPIDO"), DISPLAY_BOLD, 36, INK));
     std::string battery = "-";
     u32 charge          = 0;
     if (psmReady && R_SUCCEEDED(psmGetBatteryChargePercentage(&charge)))
     {
         PsmChargerType charger = PsmChargerType_Unconnected;
         psmGetChargerType(&charger);
-        battery = std::to_string(charge) + "%" + (charger != PsmChargerType_Unconnected ? "  carregando" : "");
+        battery = std::to_string(charge) + "%" + (charger != PsmChargerType_Unconnected ? tr("  carregando") : "");
     }
     auto* batteryLabel = makeLabel(battery, TEXT_BOLD, 18, INK);
     batteryLabel->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
@@ -206,10 +209,11 @@ void HomeActivity::openQuickPanel()
         views.box->setBackgroundColor(SURFACE);
         views.box->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
         views.box->setFocusable(true);
-        views.box->setHighlightCornerRadius(16);
+        views.box->setHighlightPadding(4); // foco fora do bloco: ligado, o fundo e INK como a borda
+        views.box->setHighlightCornerRadius(18);
         views.box->setHideHighlightBackground(true);
-        views.title = makeLabel(title, TEXT_BOLD, 18, INK);
-        views.sub   = makeLabel(sub, TEXT, 13, MUTED);
+        views.title = makeLabel(tr(title), TEXT_BOLD, 18, INK);
+        views.sub   = makeLabel(tr(sub), TEXT, 16, MUTED);
         views.box->addView(views.title);
         views.box->addView(views.sub);
         views.box->addGestureRecognizer(new brls::TapGestureRecognizer(views.box));
@@ -220,7 +224,7 @@ void HomeActivity::openQuickPanel()
         views.box->setBackgroundColor(on ? INK : SURFACE);
         views.title->setTextColor(on ? CREAM : INK);
         views.sub->setTextColor(on ? CREAM : MUTED);
-        views.sub->setText(sub);
+        views.sub->setText(tr(sub));
     };
 
     // Wi-Fi.
@@ -252,6 +256,8 @@ void HomeActivity::openQuickPanel()
             if (!state->lbl)
                 return true;
             Result rc = state->autoBright ? lblDisableAutoBrightnessControl() : lblEnableAutoBrightnessControl();
+            if (R_SUCCEEDED(rc))
+                state->lblDirty = true;
             lblIsAutoBrightnessControlEnabled(&state->autoBright);
             paintToggle(autoTile, state->autoBright,
                 R_FAILED(rc) ? "sem permissao" : (state->autoBright ? "ligado" : "desligado"));
@@ -314,7 +320,7 @@ void HomeActivity::openQuickPanel()
         box->setHideHighlightBackground(true);
         auto* line = new brls::Box(brls::Axis::ROW);
         line->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
-        line->addView(makeLabel(name, TEXT_BOLD, 18, INK));
+        line->addView(makeLabel(tr(name), TEXT_BOLD, 18, INK));
         *valueLabel = makeLabel("", TEXT_BOLD, 18, INK);
         (*valueLabel)->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
         line->addView(*valueLabel);
@@ -328,13 +334,14 @@ void HomeActivity::openQuickPanel()
 
     brls::Label* brightValue = nullptr;
     auto* brightBox          = makeSlider("Brilho", &state->brightness, &brightValue);
-    brightValue->setText(state->lbl ? percent(state->brightness) : std::string("indisponivel"));
+    brightValue->setText(state->lbl ? percent(state->brightness) : std::string(tr("indisponivel")));
     auto changeBright = [state, brightValue](float delta)
     {
         if (!state->lbl)
             return;
         state->brightness = std::clamp(state->brightness + delta, 0.0f, 1.0f);
         lblSetCurrentBrightnessSetting(state->brightness);
+        state->lblDirty = true;
         brightValue->setText(percent(state->brightness));
     };
     brightBox->registerAction("", brls::BUTTON_NAV_LEFT,
@@ -354,7 +361,7 @@ void HomeActivity::openQuickPanel()
 
     brls::Label* volValue = nullptr;
     auto* volBox          = makeSlider("Volume", &state->volFrac, &volValue);
-    volValue->setText(state->aud ? percent(state->volFrac) : std::string("indisponivel"));
+    volValue->setText(state->aud ? percent(state->volFrac) : std::string(tr("indisponivel")));
     auto changeVol = [state, volValue](int delta)
     {
         if (!state->aud)
@@ -382,7 +389,7 @@ void HomeActivity::openQuickPanel()
         true, true);
 
     // Resumo do sys-clk: abre a tela Desempenho.
-    std::string perfText = "sys-clk desligado";
+    std::string perfText = tr("sys-clk desligado");
     if (sysclk::open())
     {
         sysclk::Context ctx {};
@@ -405,8 +412,8 @@ void HomeActivity::openQuickPanel()
     perf->setFocusable(true);
     perf->setHighlightCornerRadius(16);
     perf->setHideHighlightBackground(true);
-    perf->addView(makeLabel("Desempenho", TEXT_BOLD, 19, INK));
-    auto* perfSub = makeLabel(perfText, TEXT, 14, MUTED);
+    perf->addView(makeLabel(tr("Desempenho"), TEXT_BOLD, 19, INK));
+    auto* perfSub = makeLabel(perfText, TEXT, 16, MUTED);
     perfSub->setMarginTop(4);
     perf->addView(perfSub);
     perf->registerClickAction(
@@ -426,7 +433,7 @@ void HomeActivity::openQuickPanel()
     hints->setAlignItems(brls::AlignItems::CENTER);
     auto hint = [hints](const std::string& key, const std::string& text, bool first)
     {
-        auto* label = makeLabel(text, TEXT_BOLD, 16, INK);
+        auto* label = makeLabel(tr(text), TEXT_BOLD, 16, INK);
         auto* item  = touchHint(key, label, 8);
         item->setMarginLeft(first ? 0 : 20);
         hints->addView(item);
@@ -444,8 +451,8 @@ void HomeActivity::openQuickPanel()
         brls::Application::popActivity();
         return true;
     };
-    backdrop->registerAction("Fechar", brls::BUTTON_B, close);
-    backdrop->registerAction("Fechar", brls::BUTTON_BACK, close, true);
+    backdrop->registerAction(tr("Fechar"), brls::BUTTON_B, close);
+    backdrop->registerAction(tr("Fechar"), brls::BUTTON_BACK, close, true);
 
     auto* activity = new PanelActivity(backdrop,
         [this, state]
@@ -453,7 +460,8 @@ void HomeActivity::openQuickPanel()
             quickPanelOpen = false;
             if (state->lbl)
             {
-                lblSaveCurrentSetting(); // o brilho escolhido continua depois de reiniciar
+                if (state->lblDirty)
+                    lblSaveCurrentSetting(); // o brilho escolhido continua depois de reiniciar
                 lblExit();
             }
             if (state->aud)

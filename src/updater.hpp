@@ -6,6 +6,7 @@
 //   romfs.bin -> sdmc:/switch/switch-home/romfs.bin (fontes, shaders e imagens)
 // As funcoes bloqueiam: chame fora da thread da interface (brls::async).
 
+#include <atomic>
 #include <functional>
 #include <string>
 
@@ -16,7 +17,7 @@
 namespace updater
 {
 
-constexpr const char* REPO = "luizfbalves/switch-home";
+constexpr const char* REPO = "eqnx-emu/switch-home";
 
 constexpr const char* EXEFS_ASSET = "exefs.nsp";
 constexpr const char* ROMFS_ASSET = "romfs.bin";
@@ -41,8 +42,9 @@ struct Release
 // faltar/estiver ruim). So faz sentido rodando como NSO.
 bool mountInstalledRomfs();
 
-// No boot: se o OTA caiu entre a troca do romfs e a do exefs (exefs.nsp.part
-// sobrou e romfs.bin.part nao), devolve o romfs antigo para nao misturar versoes.
+// No boot: instala um romfs.bin.new deixado pelo PC/FTP (o romfs.bin em uso fica
+// travado com a HOME rodando). Se o OTA caiu entre a troca do romfs e a do exefs
+// (exefs.nsp.part sobrou e romfs.bin.part nao), devolve o romfs antigo.
 void recoverInterruptedInstall();
 
 // true enquanto o OTA esta com o romfs desmontado (renames em andamento).
@@ -62,5 +64,15 @@ Release fetchLatest();
 // Retorna "" em caso de sucesso, ou a mensagem de erro. Em qualquer erro os
 // arquivos instalados voltam ao estado anterior e o romfs fica montado de novo.
 std::string install(const Release& release, const std::function<void(int)>& progress);
+
+// Erro devolvido por installAsset quando cancel virou true no meio do download.
+constexpr const char* CANCELED = "Download cancelado";
+
+// Baixa o asset de um .nro do ultimo Release de outro repositorio publico (ex.:
+// eqnx-emu/Equinox, Equinox.nro) para path. Grava em path.part, confere tamanho,
+// sha256 e o cabecalho NRO, e so entao troca. progress recebe 0-100; cancel pode
+// ser nullptr. Retorna "" em caso de sucesso, ou a mensagem de erro.
+std::string installNroAsset(const std::string& repo, const std::string& asset, const std::string& path,
+    const std::function<void(int)>& progress, const std::atomic<bool>* cancel);
 
 } // namespace updater

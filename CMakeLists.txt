@@ -15,7 +15,7 @@ project(SwitchHome C CXX)
 
 set(APP_NAME "Switch Home")
 set(APP_AUTHOR "Switch Home")
-set(APP_VERSION "0.3.2" CACHE STRING "Versao (o CI passa a da tag)")
+set(APP_VERSION "0.3.3" CACHE STRING "Versao (o CI passa a da tag)")
 set(APP_TITLEID "0x0100000000001000")   # HOME oficial (qlaunch)
 
 # Headers do portlibs (ex.: glm, usado pelo renderer deko3d do borealis).
@@ -46,7 +46,7 @@ target_include_directories(borealis PRIVATE $ENV{DEVKITPRO}/portlibs/switch/incl
 # (o freetype do devkitPro usa harfbuzz no autohinter; ordem importa no link estatico)
 target_link_libraries(borealis freetype harfbuzz freetype bz2 png z)
 
-add_executable(switch-home src/main.cpp src/home_activity.cpp src/system_applet.cpp src/ecs_server.cpp src/updater.cpp src/config.cpp src/lock_activity.cpp src/settings_activity.cpp src/background_activity.cpp src/performance_activity.cpp src/quick_panel.cpp src/sysclk.cpp src/music.cpp src/theme.cpp src/usb_view.cpp src/greeny.cpp)
+add_executable(switch-home src/main.cpp src/home_activity.cpp src/system_applet.cpp src/ecs_server.cpp src/updater.cpp src/config.cpp src/lock_activity.cpp src/settings_activity.cpp src/background_activity.cpp src/performance_activity.cpp src/quick_panel.cpp src/sysclk.cpp src/music.cpp src/theme.cpp src/usb_view.cpp src/greeny.cpp src/whats_new.cpp src/safe_mode.cpp src/pin.cpp src/shortcuts.cpp src/i18n.cpp src/stats_activity.cpp)
 target_compile_definitions(switch-home PRIVATE SWITCH_HOME_VERSION="${APP_VERSION}")
 set_target_properties(switch-home PROPERTIES CXX_STANDARD 20)
 target_include_directories(switch-home PRIVATE src)

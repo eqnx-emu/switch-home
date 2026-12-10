@@ -1,6 +1,7 @@
 // Sistema > Em segundo plano: sysmodules de terceiros, RAM, parar/iniciar e boot2.flag.
 
 #include "background_activity.hpp"
+#include "i18n.hpp"
 #include "settings_activity.hpp"
 #include "ui.hpp"
 
@@ -136,25 +137,25 @@ std::vector<BackgroundModule> scanModules()
         {
         case SWITCH_HOME_ID:
             module.protectedRo = true;
-            module.note        = "esta HOME";
-            module.warning     = "Protegido: e o proprio HOME. Aqui so da para ver.";
+            module.note        = tr("esta HOME");
+            module.warning     = tr("Protegido: e o proprio HOME. Aqui so da para ver.");
             break;
         case SYS_PATCH_ID:
             module.protectedRo = true;
-            module.warning     = "Protegido: sem ele os jogos instalados por voce nao abrem. Aqui so da para ver.";
+            module.warning     = tr("Protegido: sem ele os jogos instalados por voce nao abrem. Aqui so da para ver.");
             break;
         case 0x420000000000000EULL:
-            module.warning = "Parar corta o FTP (acesso ao cartao pela rede) ate iniciar de novo.";
+            module.warning = tr("Parar corta o FTP (acesso ao cartao pela rede) ate iniciar de novo.");
             break;
         case 0x430000000000000BULL:
-            module.warning = "Parar corta o controle remoto pelo PC ate iniciar de novo.";
+            module.warning = tr("Parar corta o controle remoto pelo PC ate iniciar de novo.");
             break;
         case 0x420000000007E51AULL:
             module.note    = "Ultrahand";
-            module.warning = "Parar desliga o Ultrahand ate reiniciar ou iniciar de novo aqui.";
+            module.warning = tr("Parar desliga o Ultrahand ate reiniciar ou iniciar de novo aqui.");
             break;
         case 0x010000000000BD00ULL:
-            module.warning = "Desligar desconecta os controles de outras marcas.";
+            module.warning = tr("Desligar desconecta os controles de outras marcas.");
             break;
         default:
             break;
@@ -193,7 +194,8 @@ std::string formatMb(uint64_t bytes)
     else
         std::snprintf(text, sizeof text, "%.0f MB", mb);
     std::string value = text;
-    std::replace(value.begin(), value.end(), '.', ',');
+    if (!i18n::english())
+        std::replace(value.begin(), value.end(), '.', ',');
     return value;
 }
 
@@ -296,7 +298,7 @@ brls::Box* makeAction(const std::string& key, brls::Label** text, brls::Label** 
     (*text)->setMarginLeft(12);
     (*text)->setGrow(1);
     box->addView(*text);
-    *side = makeLabel("", TEXT, 14, MUTED);
+    *side = makeLabel("", TEXT, 16, MUTED);
     (*side)->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
     box->addView(*side);
     return box;
@@ -310,7 +312,7 @@ brls::Box* makeStatBox(const std::string& key, brls::Label** value)
     box->setPadding(12, 14, 12, 14);
     box->setCornerRadius(12);
     box->setBackgroundColor(SURFACE);
-    box->addView(makeLabel(key, TEXT, 13, MUTED));
+    box->addView(makeLabel(key, TEXT, 16, MUTED));
     *value = makeLabel("-", TEXT_BOLD, 24, INK);
     (*value)->setMarginTop(2);
     box->addView(*value);
@@ -343,7 +345,7 @@ void BackgroundActivity::toast(const std::string& text)
     toastDelay = brls::delay(2600, [box] { box->setVisibility(brls::Visibility::GONE); });
 }
 
-void BackgroundActivity::refresh()
+void BackgroundActivity::refresh(bool readFlags)
 {
     memModules = 0;
     for (auto& module : modules)
@@ -351,7 +353,10 @@ void BackgroundActivity::refresh()
         u64 pid        = 0;
         module.running = R_SUCCEEDED(pmdmntGetProcessId(&pid, module.id));
         module.ram     = module.running ? processRam(pid) : 0;
-        module.boot    = exists(moduleDir(module.id) + "/flags/boot2.flag");
+        // boot2.flag so muda pelo X desta tela: le no SD ao abrir, no X e no Y,
+        // nao a cada 2 s.
+        if (readFlags)
+            module.boot = exists(moduleDir(module.id) + "/flags/boot2.flag");
         if (module.running && module.id != SWITCH_HOME_ID) // o HOME fica no pool de applets
             memModules += module.ram;
     }
@@ -380,7 +385,7 @@ void BackgroundActivity::updateRows()
         auto* dot  = static_cast<Dot*>(views.dot);
         dot->color = module.running ? green() : MUTED;
         dot->glow  = module.running;
-        views.ram->setText(module.running ? (module.ram ? formatMb(module.ram) : std::string("-")) : std::string("parado"));
+        views.ram->setText(module.running ? (module.ram ? formatMb(module.ram) : std::string("-")) : std::string(tr("parado")));
         views.ram->setTextColor(module.running ? INK : MUTED);
         if (module.id == SWITCH_HOME_ID)
         {
@@ -399,11 +404,11 @@ void BackgroundActivity::updateRows()
     if (memLabel)
     {
         if (memTotal)
-            memLabel->setText(formatMb(memTotal - std::min(memUsed, memTotal)) + " livres de " + formatMb(memTotal));
+            memLabel->setText(i18n::format(tr("%s livres de %s"), formatMb(memTotal - std::min(memUsed, memTotal)).c_str(), formatMb(memTotal).c_str()));
         else
             memLabel->setText("-");
         char keys[96];
-        std::snprintf(keys, sizeof keys, "cinza: sistema    verde: modulos (%d)    escuro: livre", running);
+        std::snprintf(keys, sizeof keys, tr("cinza: sistema    verde: modulos (%d)    escuro: livre"), running);
         memKeys->setText(keys);
     }
 }
@@ -413,31 +418,31 @@ void BackgroundActivity::updateDetail()
     if (modules.empty() || !title)
         return;
     auto& module = modules[std::min(focused, modules.size() - 1)];
-    std::string state = module.running ? "RODANDO" : "PARADO";
+    std::string state = module.running ? tr("RODANDO") : tr("PARADO");
     if (module.protectedRo)
-        state = "PROTEGIDO  -  " + state;
+        state = std::string(tr("PROTEGIDO")) + "  -  " + state;
     eyebrow->setText(spaced(state));
     eyebrow->setTextColor(module.protectedRo ? amber() : (module.running ? green() : MUTED));
     title->setText(upper(module.name));
     idLabel->setText(idText(module.id) + (module.note.empty() ? "" : "  -  " + module.note));
     ramValue->setText(module.running ? (module.ram ? formatMb(module.ram) : std::string("-")) : std::string("0 MB"));
-    bootValue->setText(module.id == SWITCH_HOME_ID ? std::string("HOME") : (module.boot ? "Sim" : "Nao"));
+    bootValue->setText(module.id == SWITCH_HOME_ID ? std::string("HOME") : (module.boot ? tr("Sim") : tr("Nao")));
 
     std::string warning = module.warning;
     if (module.requiresReboot && !module.protectedRo)
-        warning = "So liga ou desliga reiniciando o console: mude o boot (X) e reinicie."
+        warning = std::string(tr("So liga ou desliga reiniciando o console: mude o boot (X) e reinicie."))
             + (module.warning.empty() ? std::string() : " " + module.warning);
     warnLabel->setText(warning);
     warnLabel->setVisibility(warning.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
 
     bool canRun = !module.protectedRo && !module.requiresReboot;
     actA->setVisibility(canRun ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
-    actAText->setText(module.running ? "Parar agora" : "Iniciar agora");
+    actAText->setText(module.running ? tr("Parar agora") : tr("Iniciar agora"));
     actAText->setTextColor(module.running ? redText() : INK);
-    actASide->setText(module.running && module.ram ? "libera ~" + formatMb(module.ram) : "");
+    actASide->setText(module.running && module.ram ? i18n::format(tr("libera ~%s"), formatMb(module.ram).c_str()) : "");
     actX->setVisibility(module.protectedRo ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
-    actXText->setText(module.boot ? "Nao iniciar no boot" : "Iniciar no boot");
-    hintAText->setText(module.protectedRo ? "Protegido" : (!canRun ? "Reiniciar p/ mudar" : (module.running ? "Parar" : "Iniciar")));
+    actXText->setText(module.boot ? tr("Nao iniciar no boot") : tr("Iniciar no boot"));
+    hintAText->setText(module.protectedRo ? tr("Protegido") : (!canRun ? tr("Reiniciar p/ mudar") : (module.running ? tr("Parar") : tr("Iniciar"))));
 }
 
 void BackgroundActivity::toggleRun(size_t index)
@@ -447,12 +452,12 @@ void BackgroundActivity::toggleRun(size_t index)
     auto module = modules[index];
     if (module.protectedRo)
     {
-        toast("Protegido: o Atmosphere/HOME precisa dele");
+        toast(tr("Protegido: o Atmosphere/HOME precisa dele"));
         return;
     }
     if (module.requiresReboot)
     {
-        toast("Esse modulo so muda reiniciando o console");
+        toast(tr("Esse modulo so muda reiniciando o console"));
         return;
     }
     auto run = [this, module]
@@ -471,16 +476,16 @@ void BackgroundActivity::toggleRun(size_t index)
         if (R_FAILED(rc))
         {
             char text[96];
-            std::snprintf(text, sizeof text, "Nao foi possivel %s %s (0x%x)", module.running ? "parar" : "iniciar",
+            std::snprintf(text, sizeof text, module.running ? tr("Nao foi possivel parar %s (0x%x)") : tr("Nao foi possivel iniciar %s (0x%x)"),
                 module.name.c_str(), (unsigned)rc);
             toast(text);
         }
         else
-            toast(module.name + (module.running ? " parado" : " iniciado"));
+            toast(i18n::format(module.running ? tr("%s parado") : tr("%s iniciado"), module.name.c_str()));
         refresh();
     };
     if (module.running && !module.warning.empty())
-        chooseOption("Parar " + module.name + "?", { "Parar", "Cancelar" }, 1,
+        chooseOption(i18n::format(tr("Parar %s?"), module.name.c_str()), { tr("Parar"), tr("Cancelar") }, 1,
             [run](int choice)
             {
                 if (choice == 0)
@@ -497,7 +502,7 @@ void BackgroundActivity::toggleBoot(size_t index)
     auto& module = modules[index];
     if (module.protectedRo)
     {
-        toast("Protegido: o Atmosphere/HOME precisa dele");
+        toast(tr("Protegido: o Atmosphere/HOME precisa dele"));
         return;
     }
     std::string flags = moduleDir(module.id) + "/flags";
@@ -514,9 +519,9 @@ void BackgroundActivity::toggleBoot(size_t index)
             std::fclose(file);
     }
     if (!ok)
-        toast("Nao foi possivel mudar o boot");
+        toast(tr("Nao foi possivel mudar o boot"));
     else
-        toast(module.name + (exists(flag) ? ": inicia no proximo boot" : ": nao inicia mais no boot"));
+        toast(i18n::format(exists(flag) ? tr("%s: inicia no proximo boot") : tr("%s: nao inicia mais no boot"), module.name.c_str()));
     refresh();
 }
 
@@ -545,8 +550,8 @@ brls::View* BackgroundActivity::createContentView()
     top->setAlignItems(brls::AlignItems::FLEX_START);
     top->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
     auto* heading = new brls::Box(brls::Axis::COLUMN);
-    heading->addView(makeLabel(spaced("Sistema"), TEXT_BOLD, 16, MUTED));
-    auto* h2 = makeLabel("EM SEGUNDO PLANO", DISPLAY_BOLD, 58, INK);
+    heading->addView(makeLabel(spaced(tr("Sistema")), TEXT_BOLD, 16, MUTED));
+    auto* h2 = makeLabel(tr("EM SEGUNDO PLANO"), DISPLAY_BOLD, 58, INK);
     h2->setMarginTop(4);
     heading->addView(h2);
     top->addView(heading);
@@ -556,7 +561,7 @@ brls::View* BackgroundActivity::createContentView()
     mem->setMarginTop(14);
     auto* memLine = new brls::Box(brls::Axis::ROW);
     memLine->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
-    memLine->addView(makeLabel("Memoria do sistema", TEXT, 16, MUTED));
+    memLine->addView(makeLabel(tr("Memoria do sistema"), TEXT, 16, MUTED));
     memLabel = makeLabel("-", TEXT_BOLD, 16, INK);
     memLabel->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
     memLine->addView(memLabel);
@@ -564,7 +569,7 @@ brls::View* BackgroundActivity::createContentView()
     memBar = new MemBar(this);
     memBar->setMarginTop(8);
     mem->addView(memBar);
-    memKeys = makeLabel("", TEXT, 13, MUTED);
+    memKeys = makeLabel("", TEXT, 16, MUTED);
     memKeys->setMarginTop(8);
     mem->addView(memKeys);
     top->addView(mem);
@@ -608,8 +613,8 @@ brls::View* BackgroundActivity::createContentView()
         views.name = makeLabel(module.name, TEXT_BOLD, 20, module.protectedRo ? MUTED : INK);
         views.name->setMarginLeft(16);
         row->addView(views.name);
-        std::string small = module.protectedRo ? "protegido" : module.note;
-        auto* note        = makeLabel(small, TEXT, 14, module.protectedRo ? amber() : MUTED);
+        std::string small = module.protectedRo ? std::string(tr("protegido")) : module.note;
+        auto* note        = makeLabel(small, TEXT, 16, module.protectedRo ? amber() : MUTED);
         note->setMarginLeft(10);
         note->setGrow(1);
         row->addView(note);
@@ -623,7 +628,7 @@ brls::View* BackgroundActivity::createContentView()
         views.bootPill->setPadding(5, 0, 5, 0);
         views.bootPill->setCornerRadius(99);
         views.bootPill->setJustifyContent(brls::JustifyContent::CENTER);
-        views.bootText = makeLabel("", TEXT_BOLD, 13, MUTED);
+        views.bootText = makeLabel("", TEXT_BOLD, 16, MUTED);
         views.bootPill->addView(views.bootText);
         row->addView(views.bootPill);
 
@@ -643,7 +648,7 @@ brls::View* BackgroundActivity::createContentView()
         rows.push_back(views);
     }
     if (modules.empty())
-        list->addView(makeLabel("Nenhum modulo de terceiros em /atmosphere/contents.", TEXT, 18, MUTED));
+        list->addView(makeLabel(tr("Nenhum modulo de terceiros em /atmosphere/contents."), TEXT, 18, MUTED));
     scroll->setContentView(list);
     body->addView(scroll);
 
@@ -653,19 +658,19 @@ brls::View* BackgroundActivity::createContentView()
     detail->setPadding(26, 28, 22, 28);
     detail->setCornerRadius(16);
     detail->setBackgroundColor(BAND);
-    eyebrow = makeLabel("", TEXT_BOLD, 14, MUTED);
+    eyebrow = makeLabel("", TEXT_BOLD, 16, MUTED);
     detail->addView(eyebrow);
     title = makeLabel("", DISPLAY_BOLD, 46, INK);
     title->setMarginTop(6);
     detail->addView(title);
-    idLabel = makeLabel("", TEXT, 14, MUTED);
+    idLabel = makeLabel("", TEXT, 16, MUTED);
     idLabel->setMarginTop(6);
     detail->addView(idLabel);
     auto* stats = new brls::Box(brls::Axis::ROW);
     stats->setMarginTop(20);
-    auto* ramBox = makeStatBox("RAM em uso", &ramValue);
+    auto* ramBox = makeStatBox(tr("RAM em uso"), &ramValue);
     stats->addView(ramBox);
-    auto* bootBox = makeStatBox("Inicia no boot", &bootValue);
+    auto* bootBox = makeStatBox(tr("Inicia no boot"), &bootValue);
     bootBox->setMarginLeft(12);
     stats->addView(bootBox);
     detail->addView(stats);
@@ -680,7 +685,7 @@ brls::View* BackgroundActivity::createContentView()
     detail->addView(actA);
     brls::Label* xSide = nullptr;
     actX = makeAction("X", &actXText, &xSide);
-    xSide->setText("vale no proximo boot");
+    xSide->setText(tr("vale no proximo boot"));
     detail->addView(actX);
     body->addView(detail);
     root->addView(body);
@@ -699,11 +704,11 @@ brls::View* BackgroundActivity::createContentView()
         band->addView(item);
         return label;
     };
-    hintAText = hint("A", "Parar", true);
-    hint("X", "Boot on/off", false);
-    hint("Y", "Atualizar", false);
-    hint("B", "Voltar", false);
-    auto* auto2 = makeLabel("Atualiza a cada 2 s", TEXT_BOLD, 14, MUTED);
+    hintAText = hint("A", tr("Parar"), true);
+    hint("X", tr("Boot on/off"), false);
+    hint("Y", i18n::english() ? "Refresh" : "Atualizar", false); // "Atualizar" no resto da HOME e "Update"
+    hint("B", tr("Voltar"), false);
+    auto* auto2 = makeLabel(tr("Atualiza a cada 2 s"), TEXT_BOLD, 16, MUTED);
     auto2->setGrow(1);
     auto2->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
     band->addView(auto2);
@@ -721,20 +726,20 @@ brls::View* BackgroundActivity::createContentView()
     toastBox->setVisibility(brls::Visibility::GONE);
     root->addView(toastBox);
 
-    root->registerAction("Boot", brls::BUTTON_X,
+    root->registerAction(tr("Boot"), brls::BUTTON_X,
         [this](brls::View*)
         {
             toggleBoot(focused);
             return true;
         });
-    root->registerAction("Atualizar", brls::BUTTON_Y,
+    root->registerAction(i18n::english() ? "Refresh" : "Atualizar", brls::BUTTON_Y,
         [this](brls::View*)
         {
             refresh();
-            toast("Atualizado");
+            toast(tr("Atualizado"));
             return true;
         });
-    root->registerAction("Voltar", brls::BUTTON_B,
+    root->registerAction(tr("Voltar"), brls::BUTTON_B,
         [](brls::View*)
         {
             brls::Application::popActivity();
@@ -743,7 +748,12 @@ brls::View* BackgroundActivity::createContentView()
 
     updateRows();
     updateDetail();
-    timer.setCallback([this] { refresh(); });
+    timer.setCallback([this] {
+        auto stack = brls::Application::getActivitiesStack();
+        if (stack.empty() || stack.back() != this)
+            return;
+        refresh(false);
+    });
     timer.start(2000);
     return root;
 }

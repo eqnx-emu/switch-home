@@ -3,6 +3,8 @@
 
 #include <borealis.hpp>
 
+#include "i18n.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -35,7 +37,7 @@ inline void applyTheme(bool dark)
     {
         CREAM   = nvgRGB(0xf4, 0xf0, 0xe6);
         INK     = nvgRGB(0x1d, 0x1a, 0x14);
-        MUTED   = nvgRGB(0x8a, 0x85, 0x77);
+        MUTED   = nvgRGB(0x5a, 0x55, 0x4a);
         BAND    = nvgRGB(0xd9, 0xd1, 0xbd);
         SURFACE = nvgRGB(0xe6, 0xdf, 0xcc);
     }
@@ -209,7 +211,8 @@ inline std::string formatSize(uint64_t bytes)
     else
         std::snprintf(text, sizeof text, "%.0f KB", value / 1024.0);
     std::string out = text;
-    std::replace(out.begin(), out.end(), '.', ',');
+    if (!i18n::english()) // decimal com virgula so em portugues
+        std::replace(out.begin(), out.end(), '.', ',');
     return out;
 }
 
@@ -228,9 +231,13 @@ inline std::string formatDate(uint64_t posix)
     std::time_t when = (std::time_t)posix;
     std::tm local {};
     localtime_r(&when, &local);
-    static const char* months[] = { "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez" };
+    static const char* months[]   = { "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez" };
+    static const char* monthsEn[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
     char text[32];
-    std::snprintf(text, sizeof text, "%d %s %d", local.tm_mday, months[local.tm_mon], local.tm_year + 1900);
+    if (i18n::english())
+        std::snprintf(text, sizeof text, "%s %d, %d", monthsEn[local.tm_mon], local.tm_mday, local.tm_year + 1900);
+    else
+        std::snprintf(text, sizeof text, "%d %s %d", local.tm_mday, months[local.tm_mon], local.tm_year + 1900);
     return text;
 }
 
@@ -245,7 +252,11 @@ class TextureView : public brls::View
     {
     }
 
-    void setTexture(int value) { texture = value; }
+    void setTexture(int value)
+    {
+        texture = value;
+        brls::Application::requestFrame();
+    }
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
         brls::FrameContext* ctx) override
@@ -536,6 +547,14 @@ class TileIcon : public brls::View
             line(12, 15, 17, 9);
             dot(12, 15, 1.4f);
         }
+        else if (kind == "bars")
+        {
+            // Grafico de barras: tres colunas sobre a linha de base.
+            line(5, 20, 5, 11);
+            line(11, 20, 11, 5);
+            line(17, 20, 17, 13);
+            line(2, 20, 22, 20);
+        }
         else if (kind == "download")
         {
             line(12, 3, 12, 15);
@@ -550,21 +569,16 @@ class TileIcon : public brls::View
     bool danger;
 };
 
+// Aceita o titulo em portugues ou ja traduzido.
 inline std::string tileIconFor(const std::string& title)
 {
-    if (title == "Album") return "image";
-    if (title == "hbmenu") return "grid";
-    if (title == "Controles") return "pad";
-    if (title == "Usuario") return "user";
-    if (title == "Ajustes") return "gear";
-    if (title == "Modulos") return "chip";
-    if (title == "Desempenho") return "gauge";
-    if (title == "Navegador") return "globe";
-    if (title == "Mii") return "smile";
-    if (title == "Dormir") return "moon";
-    if (title == "Reiniciar") return "restart";
-    if (title == "Desligar") return "power";
-    if (title == "Atualizar") return "download";
+    static const char* const map[][2] = { { "Album", "image" }, { "hbmenu", "grid" }, { "Controles", "pad" },
+        { "Usuario", "user" }, { "Ajustes", "gear" }, { "Modulos", "chip" }, { "Desempenho", "gauge" },
+        { "Navegador", "globe" }, { "Mii", "smile" }, { "Dormir", "moon" }, { "Reiniciar", "restart" },
+        { "Desligar", "power" }, { "Energia", "power" }, { "Estatisticas", "bars" }, { "Atualizar", "download" } };
+    for (const auto& entry : map)
+        if (title == entry[0] || title == tr(entry[0]))
+            return entry[1];
     return "";
 }
 

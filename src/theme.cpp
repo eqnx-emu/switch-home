@@ -94,7 +94,21 @@ void setActive(const std::string& name)
     config::set("theme_pack", name);
 }
 
-bool apply(bool darkFallback)
+namespace
+{
+
+// Foco na cor da tinta do tema, nao no azul padrao do borealis (pouco contraste no creme).
+// Vale para os dois temas do borealis, que o sistema escolhe sozinho.
+void applyFocusColor()
+{
+    for (brls::Theme* t : { &brls::Theme::getLightTheme(), &brls::Theme::getDarkTheme() })
+    {
+        t->addColor("brls/highlight/color1", ui::INK);
+        t->addColor("brls/highlight/color2", ui::INK);
+    }
+}
+
+bool applyPalette(bool darkFallback)
 {
     std::string name = active();
     if (name.empty())
@@ -116,6 +130,15 @@ bool apply(bool darkFallback)
         ui::BAND = color;
     if (parseColor(ini["surface"], color))
         ui::SURFACE = color;
+    return dark;
+}
+
+} // namespace
+
+bool apply(bool darkFallback)
+{
+    bool dark = applyPalette(darkFallback);
+    applyFocusColor();
     return dark;
 }
 

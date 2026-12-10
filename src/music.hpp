@@ -11,5 +11,7 @@ namespace music
 std::string start(const std::string& path);
 void stop();
 bool playing();
+// O HOME voltou para a frente: retoma na hora (sem esperar a proxima conferida).
+void wake();
 
 } // namespace music

@@ -3,11 +3,15 @@
 #include "settings_activity.hpp"
 #include "config.hpp"
 #include "greeny.hpp"
+#include "i18n.hpp"
+#include "pin.hpp"
 #include "system_applet.hpp"
 #include "theme.hpp"
 #include "ui.hpp"
 #include "updater.hpp"
+#include "whats_new.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <switch.h>
@@ -27,7 +31,7 @@ bool askText(const std::string& header, const std::string& initial, int maxLengt
     if (R_FAILED(swkbdCreate(&kbd, 0)))
         return false;
     swkbdConfigMakePresetDefault(&kbd);
-    swkbdConfigSetHeaderText(&kbd, header.c_str());
+    swkbdConfigSetHeaderText(&kbd, tr(header).c_str());
     swkbdConfigSetInitialText(&kbd, initial.c_str());
     swkbdConfigSetStringLenMax(&kbd, (u32)maxLength);
     std::vector<char> buffer((size_t)maxLength * 4 + 1, 0);
@@ -56,10 +60,44 @@ brls::Box* makeChoiceButton(const std::string& text, bool selected)
     item->setHideHighlightBackground(true);
     item->addView(makeLabel(text, TEXT_BOLD, 21, INK));
     if (selected)
-        item->addView(makeLabel("atual", TEXT, 17, MUTED));
+        item->addView(makeLabel(tr("atual"), TEXT, 17, MUTED));
     item->addGestureRecognizer(new brls::TapGestureRecognizer(item));
     return item;
 }
+
+// Coluna que so desenha os filhos visiveis. O Box do borealis so descarta views folha fora
+// da tela; cada opcao e um Box, entao uma lista longa (uns 600 fusos) desenhava tudo em todo
+// quadro e, com o heap pequeno da HOME, derrubava o processo (e o am junto, 2128-0100).
+class VisibleColumn : public brls::Box
+{
+  public:
+    VisibleColumn()
+        : brls::Box(brls::Axis::COLUMN)
+    {
+    }
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+        brls::FrameContext* ctx) override
+    {
+        // Faixa visivel = intersecao vertical dos ancestrais (nao depende do filho).
+        float visTop = -1e9f, visBottom = 1e9f;
+        for (brls::Box* bounds = getParent(); bounds != nullptr; bounds = bounds->getParent())
+        {
+            float top, right, bottom, left;
+            bounds->getCullingBounds(&top, &right, &bottom, &left);
+            visTop    = std::max(visTop, top);
+            visBottom = std::min(visBottom, bottom);
+        }
+        for (brls::View* child : getChildren())
+        {
+            float childTop = child->getY();
+            if (childTop > visBottom)
+                break; // coluna ordenada: o resto esta abaixo
+            if (childTop + child->getHeight() >= visTop)
+                child->frame(ctx);
+        }
+    }
+};
 } // namespace
 
 void chooseOption(const std::string& title, const std::vector<std::string>& options, int current,
@@ -77,14 +115,14 @@ void chooseOption(const std::string& title, const std::vector<std::string>& opti
     panel->setPadding(30, 30, 24, 30);
     panel->setCornerRadius(18);
     panel->setBackgroundColor(SURFACE);
-    panel->addView(makeLabel(title, DISPLAY_BOLD, 40, INK));
+    panel->addView(makeLabel(tr(title), DISPLAY_BOLD, 40, INK));
 
     auto* scroll = new brls::ScrollingFrame();
     scroll->setMarginTop(16);
     scroll->setGrow(1);
     scroll->setShrink(1);
     scroll->setHeight((float)std::min<size_t>(options.size(), 7) * 64);
-    auto* content = new brls::Box(brls::Axis::COLUMN);
+    auto* content = new VisibleColumn();
     brls::View* focus = nullptr;
     for (size_t i = 0; i < options.size(); i++)
     {
@@ -107,7 +145,7 @@ void chooseOption(const std::string& title, const std::vector<std::string>& opti
     scroll->setContentView(content);
     panel->addView(scroll);
     backdrop->addView(panel);
-    backdrop->registerAction("Voltar", brls::BUTTON_B,
+    backdrop->registerAction(tr("Voltar"), brls::BUTTON_B,
         [](brls::View*)
         {
             brls::Application::popActivity();
@@ -115,8 +153,13 @@ void chooseOption(const std::string& title, const std::vector<std::string>& opti
         });
 
     brls::Application::pushActivity(new OverlayActivity(backdrop));
+    // A rolagem NATURAL devolve o foco ao primeiro item visivel se o focado estiver fora da
+    // area: rola antes ate o atual, deixando-o no meio (o clamp cuida das bordas).
     if (focus)
+    {
+        scroll->setContentOffsetY(focus->getLocalY() + focus->getHeight() / 2 - scroll->getHeight() / 2, false);
         brls::Application::giveFocus(focus);
+    }
 }
 
 // ------------------------------------------------------------------ tela
@@ -130,7 +173,7 @@ void SettingsActivity::toast(const std::string& text)
 {
     if (!toastBox)
         return;
-    toastLabel->setText(text);
+    toastLabel->setText(tr(text));
     toastBox->setVisibility(brls::Visibility::VISIBLE);
     brls::cancelDelay(toastDelay);
     auto* box  = toastBox;
@@ -139,7 +182,7 @@ void SettingsActivity::toast(const std::string& text)
 
 void SettingsActivity::section(const std::string& title)
 {
-    auto* label = makeLabel(spaced(title), TEXT_BOLD, 14, MUTED);
+    auto* label = makeLabel(spaced(tr(title)), TEXT_BOLD, 16, MUTED);
     label->setMarginTop(list->getChildren().empty() ? 0 : 26);
     label->setMarginBottom(10);
     list->addView(label);
@@ -158,7 +201,7 @@ void SettingsActivity::addRow(const std::string& title, std::function<std::strin
     row->setFocusable(true);
     row->setHighlightCornerRadius(14);
     row->setHideHighlightBackground(true);
-    row->addView(makeLabel(title, TEXT_BOLD, 21, INK));
+    row->addView(makeLabel(tr(title), TEXT_BOLD, 21, INK));
     auto* value = makeLabel(read ? read() : "", TEXT, 19, action ? INK : MUTED);
     value->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
     row->addView(value);
@@ -179,11 +222,27 @@ void SettingsActivity::addRow(const std::string& title, std::function<std::strin
     rows.push_back({ value, read });
 }
 
-void SettingsActivity::addToggle(const std::string& title, std::function<bool()> get, std::function<void(bool)> set)
+// get devolve 1 (ligado), 0 (desligado) ou -1 (nao deu para ler). Sem leitura nao alterna
+// as cegas: um erro de leitura viraria "ligar" sem o usuario saber o estado real.
+void SettingsActivity::addToggle(const std::string& title, std::function<int()> get, std::function<void(bool)> set)
 {
     addRow(
-        title, [get] { return get() ? std::string("Ligado") : std::string("Desligado"); },
-        [get, set] { set(!get()); });
+        title,
+        [get]
+        {
+            int value = get();
+            return value < 0 ? std::string("?") : value ? std::string(tr("Ligado")) : std::string(tr("Desligado"));
+        },
+        [this, get, set]
+        {
+            int value = get();
+            if (value < 0)
+            {
+                toast("Nao foi possivel ler essa configuracao");
+                return;
+            }
+            set(value == 0);
+        });
 }
 
 void SettingsActivity::refresh()
@@ -203,7 +262,7 @@ brls::View* SettingsActivity::createContentView()
     top->setHeight(92);
     top->setPadding(0, 64, 0, 64);
     top->setAlignItems(brls::AlignItems::CENTER);
-    top->addView(makeLabel("CONFIGURACOES", DISPLAY, 44, INK));
+    top->addView(makeLabel(tr("CONFIGURACOES"), DISPLAY, 44, INK));
     root->addView(top);
 
     auto* scroll = new brls::ScrollingFrame();
@@ -233,12 +292,13 @@ brls::View* SettingsActivity::createContentView()
             error = "excecao desconhecida";
         }
         sysapp::log("ajustes: erro em %s: %s", name, error.c_str());
-        list->addView(makeLabel(std::string("Erro ao montar ") + name, TEXT, 18, MUTED));
+        list->addView(makeLabel(i18n::format(tr("Erro ao montar %s"), name), TEXT, 18, MUTED));
     };
     guarded("rede", &SettingsActivity::buildNetwork);
     guarded("console", &SettingsActivity::buildConsole);
     guarded("sono", &SettingsActivity::buildSleep);
     guarded("atualizacoes", &SettingsActivity::buildUpdates);
+    guarded("bloqueio", &SettingsActivity::buildLock);
     guarded("home", &SettingsActivity::buildHome);
     guarded("info", &SettingsActivity::buildInfo);
     sysapp::log("ajustes: secoes ok");
@@ -255,7 +315,7 @@ brls::View* SettingsActivity::createContentView()
     band->setJustifyContent(brls::JustifyContent::FLEX_END);
     auto hint = [band](const std::string& key, const std::string& text, bool first)
     {
-        auto* label = makeLabel(text, TEXT_BOLD, 19, INK);
+        auto* label = makeLabel(tr(text), TEXT_BOLD, 19, INK);
         auto* item  = touchHint(key, label, 10);
         item->setMarginLeft(first ? 0 : 28);
         band->addView(item);
@@ -276,7 +336,7 @@ brls::View* SettingsActivity::createContentView()
     toastBox->setVisibility(brls::Visibility::GONE);
     root->addView(toastBox);
 
-    root->registerAction("Voltar", brls::BUTTON_B,
+    root->registerAction(tr("Voltar"), brls::BUTTON_B,
         [](brls::View*)
         {
             brls::Application::popActivity();
@@ -299,11 +359,12 @@ bool withSetsys(Fn fn)
     return ok;
 }
 
-bool getFlag(Result (*getter)(bool*))
+int getFlag(Result (*getter)(bool*))
 {
     bool value = false;
-    withSetsys([&] { return R_SUCCEEDED(getter(&value)); });
-    return value;
+    if (!withSetsys([&] { return R_SUCCEEDED(getter(&value)); }))
+        return -1;
+    return value ? 1 : 0;
 }
 
 std::string languageName(u64 code)
@@ -315,20 +376,26 @@ std::string languageName(u64 code)
         "Chines", "Coreano", "Holandes", "Portugues", "Russo", "Taiwanes", "Ingles (Reino Unido)",
         "Frances (Canada)", "Espanhol (America Latina)", "Chines simplificado", "Chines tradicional",
         "Portugues (Brasil)" };
-    return (int)lang < (int)(sizeof names / sizeof names[0]) ? names[lang] : "?";
+    return (int)lang < (int)(sizeof names / sizeof names[0]) ? std::string(tr(names[lang])) : std::string("?");
 }
 
-// time:s e necessario para trocar o fuso. Reabre o servico de hora com ele e volta ao normal.
+// time:s e necessario para trocar o fuso. Abre uma sessao propria dele em vez de fechar e
+// reabrir o servico global de hora (que o relogio e outras threads usam ao mesmo tempo).
+// time:s cmd 3 = GetTimeZoneService; ITimeZoneService cmd 1 = SetDeviceLocationName.
 Result setLocation(const TimeLocationName& name)
 {
-    timeExit();
-    __nx_time_service_type = TimeServiceType_System;
-    Result rc              = timeInitialize();
+    Service timeSrv;
+    Result rc = smGetService(&timeSrv, "time:s");
+    if (R_FAILED(rc))
+        return rc;
+    Service zoneSrv;
+    rc = serviceDispatch(&timeSrv, 3, .out_num_objects = 1, .out_objects = &zoneSrv);
     if (R_SUCCEEDED(rc))
-        rc = timeSetDeviceLocationName(&name);
-    timeExit();
-    __nx_time_service_type = TimeServiceType_User;
-    timeInitialize();
+    {
+        rc = serviceDispatchIn(&zoneSrv, 1, name);
+        serviceClose(&zoneSrv);
+    }
+    serviceClose(&timeSrv);
     return rc;
 }
 
@@ -346,7 +413,7 @@ SetSysSleepSettings readSleep()
 void SettingsActivity::buildNetwork()
 {
     section("Internet");
-    addRow("Conexao com a internet", [] { return std::string("Abrir"); },
+    addRow("Conexao com a internet", [] { return std::string(tr("Abrir")); },
         [this]
         {
             if (R_FAILED(sysapp::openNetConnect()))
@@ -357,8 +424,9 @@ void SettingsActivity::buildNetwork()
         []
         {
             bool on = true;
-            nifmIsWirelessCommunicationEnabled(&on);
-            return on;
+            if (R_FAILED(nifmIsWirelessCommunicationEnabled(&on)))
+                return -1;
+            return on ? 1 : 0;
         },
         [this](bool on)
         {
@@ -366,7 +434,7 @@ void SettingsActivity::buildNetwork()
             if (R_FAILED(rc))
             {
                 char text[64];
-                std::snprintf(text, sizeof text, "Sem permissao para mudar (0x%x)", (unsigned)rc);
+                std::snprintf(text, sizeof text, tr("Sem permissao para mudar (0x%x)"), (unsigned)rc);
                 toast(text);
             }
         });
@@ -457,14 +525,28 @@ void SettingsActivity::buildConsole()
                 toast("Lista de fusos indisponivel");
                 return;
             }
-            std::vector<TimeLocationName> names((size_t)total);
-            s32 count = 0;
-            if (R_FAILED(timeLoadLocationNameList(0, names.data(), total, &count)))
+            // Le em partes: o servico pode devolver menos nomes por chamada do que o pedido.
+            std::vector<TimeLocationName> names;
+            names.reserve((size_t)total);
+            TimeLocationName chunk[64];
+            while ((s32)names.size() < total)
+            {
+                s32 count = 0;
+                s32 want  = std::min<s32>(64, total - (s32)names.size());
+                if (R_FAILED(timeLoadLocationNameList((u32)names.size(), chunk, want, &count)) || count <= 0)
+                    break;
+                count = std::min(count, want);
+                names.insert(names.end(), chunk, chunk + count);
+            }
+            sysapp::log("fuso: total=%d lidos=%d", (int)total, (int)names.size());
+            if (names.empty())
             {
                 toast("Lista de fusos indisponivel");
                 return;
             }
-            names.resize((size_t)count);
+            std::sort(names.begin(), names.end(),
+                [](const TimeLocationName& a, const TimeLocationName& b)
+                { return std::strncmp(a.name, b.name, sizeof a.name) < 0; });
             TimeLocationName current = {};
             timeGetDeviceLocationName(&current);
             std::vector<std::string> labels;
@@ -475,6 +557,14 @@ void SettingsActivity::buildConsole()
                 if (std::strncmp(names[i].name, current.name, sizeof current.name) == 0)
                     selected = (int)i;
             }
+            auto usedMb = []
+            {
+                u64 used = 0;
+                svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+                return (unsigned long long)(used >> 20);
+            };
+            sysapp::log("fuso: memoria antes da lista %lluMB", usedMb());
+            brls::delay(1000, [usedMb] { sysapp::log("fuso: memoria 1s depois %lluMB", usedMb()); });
             chooseOption("Fuso horario", labels, selected,
                 [this, names](int index)
                 {
@@ -482,7 +572,7 @@ void SettingsActivity::buildConsole()
                     if (R_FAILED(rc))
                     {
                         char text[64];
-                        std::snprintf(text, sizeof text, "Sem permissao para mudar o fuso (0x%x)", (unsigned)rc);
+                        std::snprintf(text, sizeof text, tr("Sem permissao para mudar o fuso (0x%x)"), (unsigned)rc);
                         toast(text);
                     }
                     refresh();
@@ -506,11 +596,13 @@ void SettingsActivity::buildSleep()
         []
         {
             int plan = readSleep().handheld_sleep_plan;
-            return std::string(plan >= 0 && plan < 6 ? HANDHELD_PLANS[plan] : "-");
+            return std::string(plan >= 0 && plan < 6 ? tr(HANDHELD_PLANS[plan]) : "-");
         },
         [this, apply]
         {
-            std::vector<std::string> names(HANDHELD_PLANS, HANDHELD_PLANS + 6);
+            std::vector<std::string> names;
+            for (const char* plan : HANDHELD_PLANS)
+                names.push_back(tr(plan));
             chooseOption("No modo portatil", names, readSleep().handheld_sleep_plan,
                 [this, apply](int index)
                 {
@@ -525,11 +617,13 @@ void SettingsActivity::buildSleep()
         []
         {
             int plan = readSleep().console_sleep_plan;
-            return std::string(plan >= 0 && plan < 6 ? CONSOLE_PLANS[plan] : "-");
+            return std::string(plan >= 0 && plan < 6 ? tr(CONSOLE_PLANS[plan]) : "-");
         },
         [this, apply]
         {
-            std::vector<std::string> names(CONSOLE_PLANS, CONSOLE_PLANS + 6);
+            std::vector<std::string> names;
+            for (const char* plan : CONSOLE_PLANS)
+                names.push_back(tr(plan));
             chooseOption("Na TV", names, readSleep().console_sleep_plan,
                 [this, apply](int index)
                 {
@@ -555,13 +649,113 @@ void SettingsActivity::buildUpdates()
         [](bool on) { withSetsys([&] { return R_SUCCEEDED(setsysSetConsoleInformationUploadFlag(on)); }); });
 }
 
+void SettingsActivity::buildLock()
+{
+    section("Bloqueio");
+    // Tela de bloqueio desligada tambem desliga o PIN: com PIN, pede o PIN antes.
+    addToggle(
+        "Tela de bloqueio", [] { return config::getBool("lock_screen", true) ? 1 : 0; },
+        [this](bool on)
+        {
+            if (on || !pin::isSet())
+            {
+                config::setBool("lock_screen", on);
+                return;
+            }
+            brls::Application::pushActivity(new pin::PinPromptActivity(pin::PinPad::Mode::Check, "BLOQUEIO",
+                "Para desligar a tela de bloqueio",
+                [this](bool ok, const std::string&)
+                {
+                    if (!ok)
+                        return;
+                    config::setBool("lock_screen", false);
+                    refresh();
+                    toast("Tela de bloqueio desligada. O PIN fica salvo.");
+                }));
+        });
+
+    addRow(
+        "PIN",
+        []
+        {
+            if (!pin::isSet())
+                return std::string(tr("Definir PIN"));
+            return i18n::format(tr("Ligado (%d numeros)"), pin::length());
+        },
+        [this]
+        {
+            auto create = [this]
+            {
+                brls::Application::pushActivity(new pin::PinPromptActivity(pin::PinPad::Mode::Create, "DEFINIR PIN",
+                    "4 a 8 numeros. OK para continuar.",
+                    [this](bool ok, const std::string& digits)
+                    {
+                        if (!ok)
+                            return;
+                        pin::save(digits);
+                        config::setBool("lock_screen", true);
+                        sysapp::log("pin: definido (%d numeros)", (int)digits.size());
+                        refresh();
+                        toast("PIN salvo. Vale na proxima vez que a tela bloquear.");
+                    }));
+            };
+            if (!pin::isSet())
+            {
+                create();
+                return;
+            }
+            chooseOption("PIN", { tr("Trocar o PIN"), tr("Tirar o PIN") }, 0,
+                [this, create](int choice)
+                {
+                    brls::sync(
+                        [this, create, choice]
+                        {
+                            brls::Application::pushActivity(new pin::PinPromptActivity(pin::PinPad::Mode::Check,
+                                "PIN ATUAL", choice == 0 ? "Para trocar o PIN" : "Para tirar o PIN",
+                                [this, create, choice](bool ok, const std::string&)
+                                {
+                                    if (!ok)
+                                        return;
+                                    if (choice == 0)
+                                    {
+                                        create();
+                                        return;
+                                    }
+                                    pin::clear();
+                                    sysapp::log("pin: removido");
+                                    refresh();
+                                    toast("PIN removido");
+                                }));
+                        });
+                });
+        });
+
+    addToggle(
+        "Pedir PIN tambem ao abrir os Ajustes", [] { return pin::askInSettings() ? 1 : 0; },
+        [this](bool on)
+        {
+            if (on && !pin::isSet())
+            {
+                toast("Defina um PIN primeiro");
+                return;
+            }
+            pin::setAskInSettings(on);
+        });
+
+    // Uma linha so: texto de varias linhas na lista dos Ajustes era medido com largura 0
+    // no primeiro layout (quebra letra a letra) e a altura enorme ficava no cache,
+    // abrindo um buraco de varias telas antes da secao Switch Home.
+    auto* note = makeLabel(tr("Esqueceu o PIN? Apague a linha lock_pin em /switch/switch-home/config.ini pelo PC ou FTP "
+                           "e reinicie o console."),
+        TEXT, 16, MUTED);
+    note->setMarginTop(4);
+    list->addView(note);
+}
+
 void SettingsActivity::buildHome()
 {
     section("Switch Home");
     auto changed = context.changed;
-    addToggle(
-        "Tela de bloqueio", [] { return config::getBool("lock_screen", true); },
-        [](bool on) { config::setBool("lock_screen", on); });
     addToggle(
         "Sons da interface", [] { return config::getBool("sounds", true); },
         [changed](bool on)
@@ -592,11 +786,21 @@ void SettingsActivity::buildHome()
             if (changed)
                 changed();
         });
+    // Ultima captura do Album do jogo atras do destaque (lido pela HOME a cada foco).
+    addToggle(
+        "Capturas no destaque", [] { return config::getBool("hero_capture", true); },
+        [this, changed](bool on)
+        {
+            config::setBool("hero_capture", on);
+            toast(on ? "A ultima captura do jogo aparece no destaque" : "Destaque sem capturas");
+            if (changed)
+                changed();
+        });
     if (context.isDark && context.toggleTheme)
     {
         auto isDark = context.isDark;
         auto toggle = context.toggleTheme;
-        addRow("Tema", [isDark] { return std::string(isDark() ? "Escuro" : "Claro"); },
+        addRow("Tema", [isDark] { return std::string(tr(isDark() ? "Escuro" : "Claro")); },
             [this, toggle, isDark]
             {
                 bool before = isDark();
@@ -621,8 +825,8 @@ void SettingsActivity::buildHome()
         []
         {
             if (!greeny::installed())
-                return std::string("Nao instalado");
-            return std::string(greeny::enabled() ? "Ligado" : "Desligado");
+                return std::string(tr("Nao instalado"));
+            return std::string(tr(greeny::enabled() ? "Ligado" : "Desligado"));
         },
         [this]
         {
@@ -640,7 +844,7 @@ void SettingsActivity::buildHome()
     addRow("Pacote de tema",
         [] {
             std::string name = theme::active();
-            return name.empty() ? std::string("nenhum") : name;
+            return name.empty() ? std::string(tr("nenhum")) : name;
         },
         [this, changed, themeChanged = context.themeChanged]
         {
@@ -650,7 +854,7 @@ void SettingsActivity::buildHome()
                 toast("Crie um tema no editor e copie para /switch/switch-home/themes/");
                 return;
             }
-            std::vector<std::string> names = { "Nenhum" };
+            std::vector<std::string> names = { tr("Nenhum") };
             std::string current            = theme::active();
             int selected                   = 0;
             for (size_t i = 0; i < packs.size(); i++)
@@ -673,16 +877,41 @@ void SettingsActivity::buildHome()
         });
 
     addRow("Tamanho dos cartoes",
-        [] { return std::string(config::get("card_size") == "compact" ? "Compacto" : "Normal"); },
+        [] { return std::string(tr(config::get("card_size") == "compact" ? "Compacto" : "Normal")); },
         [this]
         {
             int current = config::get("card_size") == "compact" ? 1 : 0;
-            chooseOption("Tamanho dos cartoes", { "Normal", "Compacto (mais jogos na tela)" }, current,
+            chooseOption("Tamanho dos cartoes", { tr("Normal"), tr("Compacto (mais jogos na tela)") }, current,
                 [this](int index)
                 {
                     config::set("card_size", index == 1 ? "compact" : "normal");
                     refresh();
                     toast("Reabra o HOME para aplicar");
+                });
+        });
+
+    addRow(
+        "Idioma do Switch Home",
+        []
+        {
+            std::string value = i18n::setting();
+            if (value == "pt")
+                return std::string("Portugues");
+            if (value == "en")
+                return std::string("English");
+            return std::string(tr("Automatico (idioma do console)"));
+        },
+        [this]
+        {
+            static const char* VALUES[] = { "auto", "pt", "en" };
+            std::string value           = i18n::setting();
+            int current                 = value == "pt" ? 1 : value == "en" ? 2 : 0;
+            chooseOption(tr("Idioma do Switch Home"), { tr("Automatico (idioma do console)"), "Portugues", "English" }, current,
+                [this](int index)
+                {
+                    i18n::setSetting(VALUES[index]);
+                    refresh();
+                    toast(tr("Reabra o HOME para aplicar"));
                 });
         });
 
@@ -693,11 +922,11 @@ void SettingsActivity::buildHome()
         {
             uint64_t id = config::getU64("host_game", 0);
             if (!id)
-                return std::string(hosts.empty() ? "nenhum jogo" : "automatico");
+                return std::string(tr(hosts.empty() ? "nenhum jogo" : "automatico"));
             for (auto& host : hosts)
                 if (host.second == id)
                     return host.first;
-            return std::string("automatico");
+            return std::string(tr("automatico"));
         },
         [this, hosts]
         {
@@ -706,7 +935,7 @@ void SettingsActivity::buildHome()
                 toast("Instale um jogo para abrir homebrew com memoria total");
                 return;
             }
-            std::vector<std::string> names = { "Automatico (primeiro jogo)" };
+            std::vector<std::string> names = { tr("Automatico (primeiro jogo)") };
             uint64_t current               = config::getU64("host_game", 0);
             int selected                   = 0;
             for (size_t i = 0; i < hosts.size(); i++)
@@ -771,7 +1000,8 @@ void SettingsActivity::buildInfo()
     auto fixed = [](const std::string& value) { return [value] { return value; }; };
     addRow("Versao do sistema", fixed(firmware), nullptr);
     addRow("Atmosphere", fixed(atmosphere + "  (" + storage + ")"), nullptr);
-    addRow("Switch Home", fixed(std::string("versao ") + updater::currentVersion()), nullptr);
+    addRow("Switch Home", fixed(i18n::format(tr("versao %s"), updater::currentVersion())), nullptr);
+    addRow("Novidades", fixed(tr("Abrir")), [] { whats_new::showAll(); });
     addRow("Numero de serie", fixed(serial), nullptr);
     addRow("Endereco MAC", fixed(mac), nullptr);
     addRow(

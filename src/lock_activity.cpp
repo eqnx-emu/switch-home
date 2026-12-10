@@ -1,8 +1,10 @@
 // Tela de bloqueio do Switch Home (layout B aprovado).
 
 #include "lock_activity.hpp"
+#include "pin.hpp"
 #include "system_applet.hpp"
 #include "ui.hpp"
+#include "i18n.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -171,6 +173,7 @@ class RawInputProbe : public brls::View
         uint64_t ms = armTicksToNs(armGetSystemTick() - session) / 1000000ULL;
         if (seenA || ms > 6000)
             return;
+        brls::Application::requestFrame(); // le os pads no draw: precisa de todo quadro
         char slots[96];
         int len = 0;
         for (int i = 0; i < 6; i++)
@@ -225,10 +228,13 @@ brls::View* LockActivity::createContentView()
     if (!info.avatar.empty())
         avatarTexture = nvgCreateImageMem(brls::Application::getNVGContext(), 0, info.avatar.data(), (int)info.avatar.size());
 
+    pinMode = pin::isSet();
+
     auto* root = new brls::Box(brls::Axis::COLUMN);
     root->setDimensions(1280, 720);
     root->setBackgroundColor(CREAM);
-    root->setFocusable(true);
+    // Com PIN o foco fica nas teclas do teclado; sem PIN a tela toda recebe o A.
+    root->setFocusable(!pinMode);
     root->setHideHighlight(true);
     // O A e tratado pela tela toda: sem isso o borealis pisca o "click pulse"
     // azul sobre os 1280x720 a cada toque.
@@ -249,7 +255,7 @@ brls::View* LockActivity::createContentView()
     // Meio: relogio/usuario a esquerda, software em pausa a direita.
     auto* middle = new brls::Box(brls::Axis::ROW);
     middle->setGrow(1);
-    middle->setPadding(36, 64, 0, 64);
+    middle->setPadding(pinMode ? 20 : 36, 64, 0, 64);
     middle->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
 
     auto* left = new brls::Box(brls::Axis::COLUMN);
@@ -264,17 +270,32 @@ brls::View* LockActivity::createContentView()
     user->setMarginTop(54);
     user->setAlignItems(brls::AlignItems::CENTER);
     user->addView(new AvatarView(avatarTexture, info.userName));
-    auto* name = makeLabel(info.userName.empty() ? "Usuario" : info.userName, TEXT_BOLD, 22, INK);
+    auto* name = makeLabel(info.userName.empty() ? std::string(tr("Usuario")) : info.userName, TEXT_BOLD, 22, INK);
     name->setMarginLeft(16);
     user->addView(name);
     left->addView(user);
     middle->addView(left);
 
-    if (!info.pausedTitle.empty())
+    if (pinMode)
+    {
+        pinPad = new pin::PinPad(pin::PinPad::Mode::Check,
+            info.userName.empty() ? std::string(tr("Tela bloqueada")) : i18n::format(tr("Perfil %s"), info.userName.c_str()));
+        // Tela preta (indo dormir ou ainda aparecendo): teclas nao digitam as cegas.
+        pinPad->canType = [this] { return black.getValue() <= 0.0f; };
+        pinPad->onDone = [this](const std::string&)
+        {
+            sysapp::log("bloqueio: PIN certo");
+            pinPassed = true;
+            if (!unlockNow())
+                pinPassed = false; // outra tela por cima: o HOME nao abre depois sem PIN
+        };
+        middle->addView(pinPad);
+    }
+    else if (!info.pausedTitle.empty())
     {
         auto* right = new brls::Box(brls::Axis::COLUMN);
         right->setWidth(204);
-        right->addView(makeLabel("E M   P A U S A", TEXT_BOLD, 13, INK));
+        right->addView(makeLabel(tr("E M   P A U S A"), TEXT_BOLD, 13, INK));
 
         auto* cover = new brls::Box(brls::Axis::COLUMN);
         cover->setDimensions(204, 204);
@@ -301,7 +322,7 @@ brls::View* LockActivity::createContentView()
         title->setMarginTop(14);
         title->setSingleLine(false);
         right->addView(title);
-        auto* sub = makeLabel("A volta direto para ele", TEXT, 16, MUTED);
+        auto* sub = makeLabel(tr("A volta direto para ele"), TEXT, 16, MUTED);
         sub->setMarginTop(6);
         right->addView(sub);
         middle->addView(right);
@@ -310,6 +331,40 @@ brls::View* LockActivity::createContentView()
 
     // Faixa inferior.
     auto* band = new brls::Box(brls::Axis::ROW);
+    if (pinMode)
+    {
+        // Sem "Toque para entrar": so o PIN abre. Dicas como no preview aprovado.
+        band->setHeight(76);
+        band->setPadding(0, 64, 0, 64);
+        band->setBackgroundColor(BAND);
+        band->setAlignItems(brls::AlignItems::CENTER);
+        auto* typeHint = touchHint("A", makeLabel(tr("Digitar"), TEXT_BOLD, 18, INK), 8);
+        band->addView(typeHint);
+        auto* eraseHint = touchHint("B", makeLabel(tr("Apagar"), TEXT_BOLD, 18, INK), 8);
+        eraseHint->setMarginLeft(30);
+        band->addView(eraseHint);
+        auto* spacer = new brls::Box();
+        spacer->setGrow(1);
+        band->addView(spacer);
+        band->addView(makeLabel(tr("Toque tambem funciona"), TEXT_BOLD, 18, MUTED));
+        root->addView(band);
+        root->addView(new BlackCover(&black));
+        root->addView(new RawInputProbe(&shownAt));
+        root->registerAction(tr("Apagar"), brls::BUTTON_B,
+            [this](brls::View*)
+            {
+                if (pinPad && black.getValue() <= 0.0f)
+                    pinPad->erase();
+                return true;
+            },
+            true);
+        if (black.getValue() <= 0.0f)
+            shownAt = armGetSystemTick();
+        tick();
+        timer.setCallback([this] { tick(); });
+        timer.start(1000);
+        return root;
+    }
     band->setHeight(122);
     band->setPadding(0, 64, 0, 64);
     band->setBackgroundColor(BAND);
@@ -317,12 +372,12 @@ brls::View* LockActivity::createContentView()
     band->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
     auto* hint = new brls::Box(brls::Axis::ROW);
     hint->setAlignItems(brls::AlignItems::CENTER);
-    hint->addView(makeLabel("Aperte", TEXT_BOLD, 22, INK));
+    hint->addView(makeLabel(tr("Aperte"), TEXT_BOLD, 22, INK));
     auto* key = new ButtonIcon("A");
     key->setMarginLeft(12);
     key->setMarginRight(12);
     hint->addView(key);
-    hint->addView(makeLabel("tres vezes", TEXT_BOLD, 22, INK));
+    hint->addView(makeLabel(tr("tres vezes"), TEXT_BOLD, 22, INK));
     dots = new LockDots();
     dots->setMarginLeft(24);
     hint->addView(dots);
@@ -339,7 +394,7 @@ brls::View* LockActivity::createContentView()
     auto* unlockIcon = new UnlockIcon();
     unlockIcon->setMarginRight(14);
     touchButton->addView(unlockIcon);
-    touchButton->addView(makeLabel("Toque para entrar", TEXT_BOLD, 22, CREAM));
+    touchButton->addView(makeLabel(tr("Toque para entrar"), TEXT_BOLD, 22, CREAM));
     touchButton->addGestureRecognizer(new brls::TapGestureRecognizer(
         [this](brls::TapGestureStatus status, brls::Sound*)
         {
@@ -355,7 +410,7 @@ brls::View* LockActivity::createContentView()
     root->addView(new BlackCover(&black));
     root->addView(new RawInputProbe(&shownAt));
 
-    root->registerAction("Entrar", brls::BUTTON_A,
+    root->registerAction(tr("Entrar"), brls::BUTTON_A,
         [this](brls::View*)
         {
             press();
@@ -398,8 +453,14 @@ void LockActivity::tick()
     static const char* weekdays[] = { "DOMINGO", "SEGUNDA", "TERCA", "QUARTA", "QUINTA", "SEXTA", "SABADO" };
     static const char* months[]   = { "JANEIRO", "FEVEREIRO", "MARCO", "ABRIL", "MAIO", "JUNHO", "JULHO", "AGOSTO",
           "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO" };
+    static const char* weekdaysEn[] = { "SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY" };
+    static const char* monthsEn[]   = { "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST",
+          "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER" };
     char dateText[64];
-    std::snprintf(dateText, sizeof dateText, "%s, %d DE %s", weekdays[local.tm_wday], local.tm_mday, months[local.tm_mon]);
+    if (i18n::english())
+        std::snprintf(dateText, sizeof dateText, "%s, %s %d", weekdaysEn[local.tm_wday], monthsEn[local.tm_mon], local.tm_mday);
+    else
+        std::snprintf(dateText, sizeof dateText, "%s, %d DE %s", weekdays[local.tm_wday], local.tm_mday, months[local.tm_mon]);
     if (date)
         date->setText(dateText);
 
@@ -435,6 +496,12 @@ bool LockActivity::unlockNow()
 {
     if (unlocked)
         return true;
+    // Com PIN, o botao HOME nao abre: engole e continua pedindo o PIN.
+    if (pinMode && !pinPassed)
+    {
+        sysapp::log("bloqueio: HOME ignorado (falta o PIN)");
+        return true;
+    }
     // popActivity tira a tela do topo: se outra (ex.: menu de energia) esta por cima,
     // fecharia a errada e o bloqueio ficaria preso na pilha.
     auto stack = brls::Application::getActivitiesStack();
@@ -495,6 +562,9 @@ void LockActivity::reveal()
     shownAt  = armGetSystemTick();
     lastTick = 0; // o tempo dormindo nao conta como interface parada
     sysapp::log("bloqueio: aparece");
+    pinPassed = false; // acordou de novo: pede o PIN outra vez
+    if (pinPad)
+        pinPad->reset(); // digitos de antes de dormir nao ficam pela metade
     black.reset(black.getValue());
     black.addStep(0.0f, 250, brls::EasingFunction::quadraticOut);
     black.start();

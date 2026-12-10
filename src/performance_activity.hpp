@@ -11,10 +11,28 @@
 
 #include "sysclk.hpp"
 
+// Resumo do perfil salvo de um jogo (painel Opcoes e destaque da home).
+// mode: 0 portatil, 1 carregando, 2 na base.
+namespace perfprofile
+{
+bool anySet(const sysclk::TitleProfiles& profiles);
+bool modeSet(const sysclk::TitleProfiles& profiles, int mode);
+// "Equilibrado", "Personalizado" ou "Padrao do jogo".
+std::string presetName(const sysclk::TitleProfiles& profiles, int mode);
+// "CPU 1224 · GPU 384 · Mem 1600" ou "o jogo decide".
+std::string values(const sysclk::TitleProfiles& profiles, int mode);
+// Le o perfil do jogo no sys-clk (abre e fecha a sessao). false: sys-clk fora ou erro.
+bool read(uint64_t gameId, sysclk::TitleProfiles& out);
+// Zera os 3 modos (padrao do jogo).
+bool clear(uint64_t gameId);
+} // namespace perfprofile
+
 class PerformanceActivity : public brls::Activity
 {
   public:
-    PerformanceActivity(uint64_t gameId, const std::string& gameName);
+    // profileOnly: aberta pelo painel Opcoes de um jogo (fechado ou nao): so edita o
+    // perfil salvo, sem o modo temporario.
+    PerformanceActivity(uint64_t gameId, const std::string& gameName, bool profileOnly = false);
     ~PerformanceActivity() override;
     brls::View* createContentView() override;
 
@@ -23,6 +41,7 @@ class PerformanceActivity : public brls::Activity
   private:
     uint64_t gameId;
     std::string gameName;
+    bool profileOnly = false;
     bool connected = false;
     bool haveCtx   = false;
     bool profilesLoaded = false; // perfil do jogo lido do sys-clk (senao so temporario)
