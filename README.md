@@ -62,7 +62,7 @@ Switch Home's changes to borealis live in `patches/` and are applied by CMake au
 ## Releasing a version
 
 ```sh
-git tag v0.6.0 && git push origin v0.6.0
+git tag v0.7.0 && git push origin v0.7.0
 ```
 
 GitHub Actions builds it and creates the Release with `exefs.nsp`, `romfs.bin` and `switch-home-sd.zip`.

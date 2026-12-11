@@ -47,9 +47,6 @@ using namespace ui;
 namespace
 {
 
-// Cor do selo de conquistas do Greeny no destaque.
-const NVGcolor GREENY_GREEN = nvgRGB(0x2f, 0x9a, 0x3c);
-
 // Texto de "atualizacao na loja": verde-azulado escuro no tema claro, claro no escuro
 // (o escuro some sobre o fundo quase preto).
 NVGcolor storeTeal() { return CREAM.r < 0.5f ? nvgRGB(0x5c, 0xc8, 0xbb) : nvgRGB(0x23, 0x73, 0x6c); }
@@ -223,10 +220,76 @@ class CoverBox : public brls::Box
         apply();
     }
 
+    ~CoverBox() override
+    {
+        for (auto& entry : lit)
+            if (entry.second == this)
+                entry.second = nullptr;
+    }
+
+    // Fileira principal (jogos, homebrews, pastas): as capas fora da selecao ficam a 60%
+    // e sem nome; so a selecionada mostra o nome. Na grade de uma pasta aberta, todas normais.
+    void setRowStyle(bool on)
+    {
+        rowStyle = on;
+        if (on)
+            setSelectedLook(false);
+    }
+
     void onFocusGained() override
     {
         brls::Box::onFocusGained();
         animateTo(COVER_BIG);
+        if (rowStyle)
+            select();
+    }
+
+    // Fileira remontada sem o foco voltar para ela (foco nas abas, carga terminando):
+    // acende a capa do jogo do destaque, ou a primeira, para a fileira nao ficar toda apagada.
+    static void lightDefault(brls::Box* row, uint64_t programId, const std::string& nroPath)
+    {
+        CoverBox* first = nullptr;
+        for (auto* card : row->getChildren())
+        {
+            auto* box = dynamic_cast<brls::Box*>(card);
+            if (!box || box->getChildren().empty())
+                continue;
+            auto* cover = dynamic_cast<CoverBox*>(box->getChildren().front());
+            if (!cover || !cover->rowStyle)
+                continue;
+            if (litFor(row) == cover)
+                return;
+            if (!first)
+                first = cover;
+            bool match = nroPath.empty() ? programId && cover->programId == programId : cover->nroPath == nroPath;
+            if (match)
+            {
+                cover->select();
+                return;
+            }
+        }
+        if (first)
+            first->select();
+    }
+
+    // Anel duplo do foco: faixa creme colada na capa (separa a capa de capturas e papel de
+    // parede); o anel na tinta (borealis, padding 6) e desenhado depois, por fora dela.
+    void frame(brls::FrameContext* ctx) override
+    {
+        brls::Box::frame(ctx);
+        if (!isFocused() || getVisibility() != brls::Visibility::VISIBLE
+            || brls::Application::getInputType() == brls::InputType::TOUCH)
+            return;
+        NVGcontext* vg = ctx->vg;
+        brls::Rect r = getFrame(); // mesma posicao que o borealis usa para desenhar a capa
+        float x = r.getMinX(), y = r.getMinY(), w = r.getWidth(), h = r.getHeight();
+        nvgBeginPath(vg);
+        // Raio 12,5: o mesmo da borda de dentro do anel do borealis (sem fresta nos cantos).
+        nvgRoundedRect(vg, x - 6, y - 6, w + 12, h + 12, 12.5f);
+        nvgRoundedRect(vg, x, y, w, h, 10);
+        nvgPathWinding(vg, NVG_HOLE);
+        nvgFillColor(vg, CREAM);
+        nvgFill(vg);
     }
 
     void onFocusLost() override
@@ -514,6 +577,34 @@ class CoverBox : public brls::Box
     brls::Box* card;
     brls::Label* name;
     brls::Animatable size;
+    bool rowStyle = false;
+    // Capa acesa de cada fileira (chave: a caixa da fileira), para que trocar de aba nao
+    // deixe duas capas acesas na mesma fileira.
+    static inline std::vector<std::pair<brls::View*, CoverBox*>> lit;
+
+    static CoverBox*& litFor(brls::View* row)
+    {
+        for (auto& entry : lit)
+            if (entry.first == row)
+                return entry.second;
+        lit.push_back({ row, nullptr });
+        return lit.back().second;
+    }
+
+    void select()
+    {
+        CoverBox*& current = litFor(card->getParent());
+        if (current && current != this)
+            current->setSelectedLook(false);
+        current = this;
+        setSelectedLook(true);
+    }
+
+    void setSelectedLook(bool on)
+    {
+        setAlpha(on ? 1.0f : 0.6f);
+        name->setVisibility(on ? brls::Visibility::VISIBLE : brls::Visibility::INVISIBLE);
+    }
 
     void animateTo(float target)
     {
@@ -769,7 +860,7 @@ HomeActivity::HomeActivity()
 
 // Captura do Album atras do destaque: a imagem fica no canto de cima a direita e se
 // funde com o fundo do tema a esquerda, embaixo e em cima, para o titulo seguir legivel.
-// Um selo com a data fica onde estaria a capa quadrada.
+// (O selo com a data saiu; a etiqueta continua guardada no cache de capturas.)
 class HeroCapture : public brls::View
 {
   public:
@@ -838,24 +929,7 @@ class HeroCapture : public brls::View
         // Topo vai a tone(1): a captura comeca na linha do cabecalho, sem corte duro sob o relogio.
         band(x, y, width, height * 0.4f, nvgLinearGradient(vg, 0, y, 0, y + height * 0.4f, tone(1), tone(0)));
         nvgShapeAntiAlias(vg, 1);
-
-        int font = brls::Application::getFont(ui::TEXT_BOLD);
-        if (tag.empty() || font == brls::FONT_INVALID)
-            return;
-        nvgFontFaceId(vg, font);
-        nvgFontSize(vg, 14);
-        nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
-        float bounds[4];
-        nvgTextBounds(vg, 0, 0, tag.c_str(), nullptr, bounds);
-        float textW = bounds[2] - bounds[0];
-        float pillW = textW + 28, pillH = 30;
-        float px = x + width - 64 - pillW, py = y + (136 - TOP);
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, px, py, pillW, pillH, pillH / 2);
-        nvgFillColor(vg, nvgRGBAf(ui::INK.r, ui::INK.g, ui::INK.b, 0.78f * k));
-        nvgFill(vg);
-        nvgFillColor(vg, nvgRGBAf(ui::CREAM.r, ui::CREAM.g, ui::CREAM.b, k));
-        nvgText(vg, px + 14, py + pillH / 2, tag.c_str(), nullptr);
+        // Sem selo "CAPTURA · data": competia com o relogio e o destaque.
     }
 
   private:
@@ -1004,9 +1078,9 @@ brls::View* HomeActivity::createContentView()
 
     auto* clockBox = new brls::Box(brls::Axis::COLUMN);
     clockBox->setAlignItems(brls::AlignItems::FLEX_END);
-    clockLabel = makeLabel("--:--", DISPLAY_BOLD, 54, INK);
+    clockLabel = makeLabel("--:--", DISPLAY_BOLD, 40, INK);
     clockLabel->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
-    dateLabel = makeLabel("", TEXT_BOLD, 18, MUTED);
+    dateLabel = makeLabel("", TEXT_BOLD, 15, MUTED);
     dateLabel->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
     dateLabel->setMarginTop(6);
     clockBox->addView(clockLabel);
@@ -1071,7 +1145,7 @@ brls::View* HomeActivity::createContentView()
         chip.fill = new brls::Box(brls::Axis::ROW);
         chip.fill->setDimensions(0, 4);
         chip.fill->setCornerRadius(2);
-        chip.fill->setBackgroundColor(GREENY_GREEN);
+        chip.fill->setBackgroundColor(INK);
         chip.track->addView(chip.fill);
         chip.track->setVisibility(brls::Visibility::GONE);
         chip.box->addView(chip.track);
@@ -1142,6 +1216,9 @@ brls::View* HomeActivity::createContentView()
     hints->setShrink(0);
     hints->setPadding(0, 64, 0, 64);
     hints->setBackgroundColor(BAND);
+    // Fio de 1 px na tinta a 18%: no tema escuro a faixa quase some contra o fundo.
+    hints->setLineColor(nvgRGBAf(INK.r, INK.g, INK.b, 0.18f));
+    hints->setLineTop(1);
     hints->setAlignItems(brls::AlignItems::CENTER);
     hints->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
 
@@ -1151,7 +1228,8 @@ brls::View* HomeActivity::createContentView()
     auto* aHint = makeHint("A", "Abrir");
     aHintLabel  = dynamic_cast<brls::Label*>(aHint->getChildren().back()); // vira "Instalar" no atalho
     hintsLeft->addView(aHint);
-    hintsLeft->addView(makeHint("+", "Opcoes"));
+    plusHint = makeHint("+", "Opcoes");
+    hintsLeft->addView(plusHint);
     hintsLeft->addView(makeHint("-", "Painel"));
     hintsLeft->addView(makeHint("L R", "Trocar aba"));
     moveHint = makeHint("ZL ZR", "Mover");
@@ -1162,9 +1240,13 @@ brls::View* HomeActivity::createContentView()
     clearHint = makeHint("B", "Limpar");
     clearHint->setVisibility(brls::Visibility::GONE);
     hintsLeft->addView(clearHint);
-    auto* yHint = makeHint("Y", "Sistema");
-    yHintLabel  = dynamic_cast<brls::Label*>(yHint->getChildren().back());
+    yHint      = makeHint("Y", "Sistema");
+    yHintLabel = dynamic_cast<brls::Label*>(yHint->getChildren().back());
     hintsLeft->addView(yHint);
+    // Com menos dicas, mais ar entre elas (36 em vez de 30).
+    for (auto* child : hintsLeft->getChildren())
+        child->setMarginRight(36);
+    refreshYHint();
 
     // A versao saiu da faixa (esta no atalho Atualizar e nos Ajustes): com a dica do X
     // as dicas nao cabiam e os textos eram cortados ("Ab...", "Siste...").
@@ -1660,9 +1742,10 @@ brls::Box* HomeActivity::makeCard(const HomeGame& game, size_t index, Tab tab, b
     cover->setAlignItems(brls::AlignItems::CENTER);
     cover->setJustifyContent(brls::JustifyContent::CENTER);
     cover->setFocusable(true);
-    cover->setHighlightPadding(4);
-    cover->setHighlightCornerRadius(13);
+    cover->setHighlightPadding(6); // anel na tinta por fora da faixa creme do CoverBox
+    cover->setHighlightCornerRadius(15);
     cover->setHideHighlightBackground(true);
+    cover->setRowStyle(movable);
 
     // Sem textura ainda: mostra o monograma e decodifica o icone em segundo plano
     // (antes decodificava todos os JPEGs aqui, travando a tela ao montar a fileira).
@@ -1897,6 +1980,7 @@ void HomeActivity::rebuildRow(Tab tab)
             TEXT, 20, MUTED));
     }
     row.box->setDefaultFocusedIndex(0);
+    CoverBox::lightDefault(row.box, heroProgramId, heroNroPath);
 }
 
 void HomeActivity::switchTab(Tab tab)
@@ -2192,7 +2276,7 @@ void HomeActivity::updateHero(const HomeGame& game)
     greeny::Summary achievements = greeny::summary(game.nroPath.empty() ? game.programId : 0);
     int greenyChip               = -1;
     if (achievements.any() && count < 4)
-        greenyChip = count, info[count++] = { "CONQUISTAS GREENY",
+        greenyChip = count, info[count++] = { "CONQUISTAS",
             std::to_string(achievements.unlocked) + "/" + std::to_string(achievements.total) + "  \xC2\xB7  "
                 + std::to_string(achievements.points) + " pts" };
     if (game.lastPlayed > 0 && count < 4)
@@ -2215,8 +2299,8 @@ void HomeActivity::updateHero(const HomeGame& game)
             chip.value->setText(info[i].second);
             chip.box->setVisibility(brls::Visibility::VISIBLE);
             bool isGreeny = i == greenyChip;
-            chip.label->setTextColor(isGreeny ? GREENY_GREEN
-                    : i == perfChip            ? nvgRGB(0x2f, 0x9a, 0x3c)
+            // Conquistas na tinta como os outros selos: a cor fica so no trofeu.
+            chip.label->setTextColor(i == perfChip ? nvgRGB(0x2f, 0x9a, 0x3c)
                     : i == tealChip            ? storeTeal()
                                                : MUTED);
             chip.value->setTextColor(i == tealChip ? storeTeal() : INK);
@@ -3510,8 +3594,17 @@ void HomeActivity::askCloseRunning()
 
 void HomeActivity::refreshYHint()
 {
+    bool system  = currentTab == Tab::System;
+    bool closing = sysapp::appRunning() && !system;
     if (yHintLabel)
-        yHintLabel->setText(tr(sysapp::appRunning() && currentTab != Tab::System ? "Fechar jogo" : "Sistema"));
+        yHintLabel->setText(tr(closing ? "Fechar jogo" : "Sistema"));
+    // Faixa enxuta (no maximo 5 dicas): nas fileiras, "+ Opcoes" e "Y Sistema" saem
+    // (os botoes continuam funcionando); Y volta quando fecha o jogo aberto.
+    if (yHint)
+        yHint->setVisibility(closing || system ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+    if (plusHint)
+        plusHint->setVisibility(system ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+    refreshFilterBar(); // ZL ZR depende do jogo aberto (abrir e fechar passam por aqui)
 }
 
 namespace
@@ -3670,6 +3763,31 @@ void HomeActivity::confirmAction(const std::string& title, const std::string& no
     brls::Application::giveFocus(cancel);
 }
 
+namespace
+{
+// Linha de menu cujo foco e o fundo pintado (SURFACE), sem o anel do borealis.
+class FocusFillRow : public brls::Box
+{
+  public:
+    FocusFillRow()
+        : brls::Box(brls::Axis::ROW)
+    {
+    }
+
+    void onFocusGained() override
+    {
+        brls::Box::onFocusGained();
+        setBackgroundColor(SURFACE);
+    }
+
+    void onFocusLost() override
+    {
+        brls::Box::onFocusLost();
+        setBackgroundColor(nvgRGBA(0, 0, 0, 0));
+    }
+};
+} // namespace
+
 void HomeActivity::openPowerMenu()
 {
     if (powerMenuOpen) // segurar de novo com o menu aberto nao empilha outro
@@ -3682,35 +3800,44 @@ void HomeActivity::openPowerMenu()
     backdrop->setAlignItems(brls::AlignItems::CENTER);
     backdrop->setJustifyContent(brls::JustifyContent::CENTER);
 
+    // Cartao opaco no creme, linhas de 64 px sem fundo: o foco pinta a linha (SURFACE) e o
+    // vermelho do Desligar fica so numa barra lateral, sem um bloco vermelho no meio do menu.
     auto* panel = new brls::Box(brls::Axis::COLUMN);
     panel->setWidth(520);
     panel->setPadding(30, 32, 26, 32);
-    panel->setCornerRadius(18);
-    panel->setBackgroundColor(SURFACE);
+    panel->setCornerRadius(24);
+    panel->setBackgroundColor(CREAM);
     panel->addView(makeLabel(tr("Opcoes de energia"), DISPLAY_BOLD, 40, INK));
 
-    auto makeButton = [](const std::string& text, const std::string& hint, NVGcolor bg, NVGcolor fg, NVGcolor hintColor)
+    auto makeButton = [](const std::string& text, const std::string& hint, bool danger)
     {
-        auto* button = new brls::Box(brls::Axis::COLUMN);
-        button->setHeight(76);
-        button->setMarginTop(14);
-        button->setPadding(0, 24, 0, 24);
-        button->setCornerRadius(12);
-        button->setBackgroundColor(bg);
-        button->setJustifyContent(brls::JustifyContent::CENTER);
+        auto* button = new FocusFillRow();
+        button->setHeight(64);
+        button->setMarginTop(10);
+        button->setCornerRadius(10);
+        button->setAlignItems(brls::AlignItems::STRETCH);
         button->setFocusable(true);
-        button->setHighlightCornerRadius(14);
-        button->setHideHighlightBackground(true);
-        button->addView(makeLabel(tr(text), TEXT_BOLD, 24, fg));
-        button->addView(makeLabel(tr(hint), TEXT, 16, hintColor));
+        button->setHideHighlight(true);
+        auto* bar = new brls::Box(brls::Axis::ROW);
+        bar->setWidth(5);
+        bar->setCornerRadius(2);
+        bar->setMarginTop(10);
+        bar->setMarginBottom(10);
+        bar->setBackgroundColor(danger ? nvgRGB(0xc2, 0x41, 0x2f) : nvgRGBA(0, 0, 0, 0));
+        button->addView(bar);
+        auto* texts = new brls::Box(brls::Axis::COLUMN);
+        texts->setJustifyContent(brls::JustifyContent::CENTER);
+        texts->setPadding(0, 20, 0, 15);
+        texts->addView(makeLabel(tr(text), TEXT_BOLD, 24, INK));
+        texts->addView(makeLabel(tr(hint), TEXT, 16, MUTED));
+        button->addView(texts);
         return button;
     };
 
-    auto* sleep    = makeButton("Descansar", "Modo de descanso", CREAM, INK, MUTED);
-    auto* shutdown = makeButton("Desligar", "Jogos abertos sao fechados sem salvar", nvgRGB(0xd9, 0x3a, 0x2b),
-        nvgRGB(255, 255, 255), nvgRGBA(255, 255, 255, 200));
-    auto* reboot = makeButton("Reiniciar", "Jogos abertos sao fechados sem salvar", CREAM, INK, MUTED);
-    sleep->setMarginTop(22);
+    auto* sleep    = makeButton("Descansar", "Modo de descanso", false);
+    auto* shutdown = makeButton("Desligar", "Jogos abertos sao fechados sem salvar", true);
+    auto* reboot   = makeButton("Reiniciar", "Jogos abertos sao fechados sem salvar", false);
+    sleep->setMarginTop(18);
     panel->addView(sleep);
     panel->addView(shutdown);
     panel->addView(reboot);
@@ -4776,10 +4903,13 @@ void HomeActivity::refreshFilterBar()
     bool on     = !system && filterActive(currentTab);
     filterBar->setVisibility(on ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
     // Na aba Sistema, X (filtrar) e ZL/ZR (mover) nao fazem nada: as dicas somem.
+    // Faixa com no maximo 5 dicas: com jogo aberto o Y "Fechar jogo" entra e o ZL ZR sai;
+    // com filtro ligado o B "Limpar" entra e o X sai (a barra do filtro ja mostra o estado).
+    bool running = sysapp::appRunning();
     if (moveHint)
-        moveHint->setVisibility(on || system ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+        moveHint->setVisibility(on || system || running ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
     if (xHint)
-        xHint->setVisibility(system ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+        xHint->setVisibility(system || on ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
     if (clearHint)
         clearHint->setVisibility(on ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
     if (xHintLabel)
@@ -5224,9 +5354,10 @@ brls::Box* HomeActivity::makeFolderCard(const std::string& folder, Tab tab)
     cover->setBackgroundColor(BAND);
     cover->setClipsToBounds(true);
     cover->setFocusable(true);
-    cover->setHighlightPadding(4);
-    cover->setHighlightCornerRadius(13);
+    cover->setHighlightPadding(6); // anel na tinta por fora da faixa creme do CoverBox
+    cover->setHighlightCornerRadius(15);
     cover->setHideHighlightBackground(true);
+    cover->setRowStyle(true);
     // Sem decodificar aqui (isto travava a tela ao montar a fileira): capa que ainda
     // nao chegou fica como um quadrado de cor e o showIcon troca depois.
     std::vector<FolderPreview::Item> items;

@@ -47,7 +47,7 @@
 {"TEMPO DE JOGO", "PLAY TIME"},
 {"DESEMPENHO", "PERFORMANCE"},
 {"Padrao neste modo", "Default in this mode"},
-{"CONQUISTAS GREENY", "GREENY ACHIEVEMENTS"},
+{"CONQUISTAS", "ACHIEVEMENTS"},
 {"ULTIMA VEZ", "LAST PLAYED"},
 {"ARQUIVO", "FILE"},
 {"Atalho de site", "Website shortcut"},

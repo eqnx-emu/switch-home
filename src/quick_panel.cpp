@@ -1,9 +1,8 @@
 // Painel rapido (botao -): gaveta a direita sobre a HOME com Wi-Fi, brilho, volume,
-// atalhos de sistema e um resumo do sys-clk que abre a tela Desempenho.
+// tema e atalhos de sistema (Desempenho fica na aba Sistema).
 
 #include "home_activity.hpp"
 #include "performance_activity.hpp"
-#include "sysclk.hpp"
 #include "system_applet.hpp"
 #include "theme.hpp"
 #include "ui.hpp"
@@ -91,16 +90,6 @@ std::string percent(float value)
     return text;
 }
 
-std::string mhzShort(uint32_t hz)
-{
-    char text[16];
-    uint32_t tenth = (hz % 1000000) / 100000;
-    if (tenth)
-        std::snprintf(text, sizeof text, i18n::english() ? "%u.%u" : "%u,%u", (unsigned)(hz / 1000000), (unsigned)tenth);
-    else
-        std::snprintf(text, sizeof text, "%u", (unsigned)(hz / 1000000));
-    return text;
-}
 } // namespace
 
 void HomeActivity::openPerformance()
@@ -412,6 +401,7 @@ void HomeActivity::openQuickPanel()
     struct Segment
     {
         brls::Box* box;
+        brls::Box* inner; // escolhido: filete SURFACE por dentro da borda na tinta
         brls::Label* label;
     };
     auto segments = std::make_shared<std::array<Segment, 3>>();
@@ -421,17 +411,23 @@ void HomeActivity::openQuickPanel()
         auto* seg = new brls::Box(brls::Axis::ROW);
         seg->setGrow(1);
         seg->setWidth(1);
-        seg->setHeight(36);
+        seg->setHeight(40);
+        seg->setMinWidth(96);
         seg->setCornerRadius(10);
-        seg->setAlignItems(brls::AlignItems::CENTER);
-        seg->setJustifyContent(brls::JustifyContent::CENTER);
+        seg->setPadding(3, 3, 3, 3); // 2 px de tinta visiveis por fora do filete
         if (i)
             seg->setMarginLeft(6);
+        auto* inner = new brls::Box(brls::Axis::ROW);
+        inner->setGrow(1);
+        inner->setCornerRadius(7);
+        inner->setAlignItems(brls::AlignItems::CENTER);
+        inner->setJustifyContent(brls::JustifyContent::CENTER);
         auto* label = makeLabel(tr(segNames[i]), TEXT_BOLD, 16, INK);
         label->setHorizontalAlign(brls::HorizontalAlign::CENTER);
-        seg->addView(label);
+        inner->addView(label);
+        seg->addView(inner);
         segRow->addView(seg);
-        (*segments)[i] = { seg, label };
+        (*segments)[i] = { seg, inner, label };
     }
     themeBox->addView(segRow);
     drawer->addView(themeBox);
@@ -442,7 +438,11 @@ void HomeActivity::openQuickPanel()
         {
             bool on = i == current;
             (*segments)[i].box->setBackgroundColor(on ? INK : SURFACE);
+            (*segments)[i].inner->setBackgroundColor(on ? INK : SURFACE);
             (*segments)[i].label->setTextColor(on ? CREAM : INK);
+            // Escolhido: filete interno no SURFACE, para nao depender so da cor cheia.
+            (*segments)[i].inner->setBorderColor(SURFACE);
+            (*segments)[i].inner->setBorderThickness(on ? 2.0f : 0.0f);
         }
         std::string text;
         if (current == (int)theme::Mode::Auto)
@@ -495,42 +495,7 @@ void HomeActivity::openQuickPanel()
                     setTheme(i);
             }));
 
-    // Resumo do sys-clk: abre a tela Desempenho.
-    std::string perfText = tr("sys-clk desligado");
-    if (sysclk::open())
-    {
-        sysclk::Context ctx {};
-        if (sysclk::getContext(ctx))
-        {
-            char text[96];
-            std::snprintf(text, sizeof text, "CPU %s  GPU %s  Mem %s MHz  -  %u C",
-                mhzShort(ctx.realFreqs[0] ? ctx.realFreqs[0] : ctx.freqs[0]).c_str(),
-                mhzShort(ctx.realFreqs[1] ? ctx.realFreqs[1] : ctx.freqs[1]).c_str(),
-                mhzShort(ctx.realFreqs[2] ? ctx.realFreqs[2] : ctx.freqs[2]).c_str(), (unsigned)(ctx.temps[0] / 1000));
-            perfText = text;
-        }
-        sysclk::close();
-    }
-    auto* perf = new brls::Box(brls::Axis::COLUMN);
-    perf->setMarginTop(14);
-    perf->setPadding(14, 16, 14, 16);
-    perf->setCornerRadius(14);
-    perf->setBackgroundColor(SURFACE);
-    perf->setFocusable(true);
-    perf->setHighlightCornerRadius(16);
-    perf->setHideHighlightBackground(true);
-    perf->addView(makeLabel(tr("Desempenho"), TEXT_BOLD, 19, INK));
-    auto* perfSub = makeLabel(perfText, TEXT, 16, MUTED);
-    perfSub->setMarginTop(4);
-    perf->addView(perfSub);
-    perf->registerClickAction(
-        [this, closeThen](brls::View*)
-        {
-            closeThen([this] { openPerformance(); });
-            return true;
-        });
-    perf->addGestureRecognizer(new brls::TapGestureRecognizer(perf));
-    drawer->addView(perf);
+    // (O resumo do sys-clk saiu do painel: Desempenho fica so na aba Sistema.)
 
     auto* spacer = new brls::Box();
     spacer->setGrow(1);

@@ -22,6 +22,19 @@ const std::vector<Notes>& all()
 {
     static const std::vector<Notes> notes = {
         {
+            "0.7.0",
+            "11/12/2026",
+            {
+                "Capa em foco com moldura dupla; so o jogo escolhido mostra o nome",
+                "Barra de dicas mais limpa, com no maximo cinco atalhos",
+                "Menu de energia redesenhado, com Desligar destacado em vermelho",
+                "Pilulas de tema maiores, com o tema escolhido mais visivel",
+                "Relogio menor e destaque sem o selo de captura",
+                "Desempenho saiu do painel rapido (continua na aba Sistema)",
+            },
+            {},
+        },
+        {
             "0.6.0",
             "11/12/2026",
             {

@@ -208,6 +208,8 @@ class HomeActivity : public brls::Activity
     void refreshYHint();
     void onAppGone(); // jogo/homebrew fechou (sozinho ou pelo Y): rodape, destaque e USB
     brls::Label* yHintLabel    = nullptr;
+    brls::Box* yHint           = nullptr; // nas fileiras so aparece com jogo aberto ("Fechar jogo")
+    brls::Box* plusHint        = nullptr; // "+ Opcoes": so na aba Sistema (faixa com no maximo 5 dicas)
     void endLaunch();
     void setLaunchDim(bool on);
     bool launching             = false;
