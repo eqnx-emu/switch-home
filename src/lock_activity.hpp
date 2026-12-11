@@ -76,6 +76,11 @@ class LockActivity : public brls::Activity
     bool pinPassed        = false;
     pin::PinPad* pinPad   = nullptr;
 
+    // Ultima captura do Album atras da tela (config lock_capture, padrao ligado).
+    class LockCapture* captureView = nullptr;
+    int captureTexture             = 0;
+    void loadCapture();
+
     void tick();
     void press();
 

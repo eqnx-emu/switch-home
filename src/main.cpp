@@ -85,6 +85,26 @@ void logMemory(const char* tag)
 }
 }
 
+namespace
+{
+// Simbolos dos botoes (fonte NintendoExt do sistema) para as dicas. O borealis tenta carregar
+// no init, mas como HOME o pl:u falhou (0xE401). Tenta de novo aqui, ja com o sistema de pe.
+// O pl fica aberto ate o fim: a fonte e lida direto da memoria compartilhada dele.
+void loadSystemIcons()
+{
+    if (brls::Application::getFont(brls::FONT_SWITCH_ICONS) != brls::FONT_INVALID)
+        return;
+    Result initRc = plInitialize(PlServiceType_User);
+    PlFontData font {};
+    Result fontRc = R_SUCCEEDED(initRc) ? plGetSharedFontByType(&font, PlSharedFontType_NintendoExt) : initRc;
+    bool loaded   = R_SUCCEEDED(fontRc) && brls::Application::loadFontFromMemory(brls::FONT_SWITCH_ICONS, font.address, font.size, false);
+    if (!loaded)
+        sysapp::log("icones: pl init=0x%x fonte=0x%x", (unsigned)initRc, (unsigned)fontRc);
+    if (R_SUCCEEDED(initRc) && !loaded)
+        plExit();
+}
+}
+
 // Se a HOME cair cedo, o am cai junto e nao sobra relatorio da HOME: a ultima
 // linha do boot-trace.log diz onde parou.
 using safemode::bootTrace;
@@ -172,6 +192,8 @@ int main(int argc, char* argv[])
 
     i18n::language(); // decide o idioma uma vez, antes de montar a HOME e das threads
 
+    bootTrace("icones");
+    loadSystemIcons();
     bootTrace("fontes ok");
     brls::Application::pushActivity(new HomeActivity());
     bootTrace("home ok");

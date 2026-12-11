@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <string>
 #include <sys/stat.h>
@@ -17,6 +18,50 @@ namespace ui
 {
 
 // Paleta do tema atual. Trocada por applyTheme() antes da tela ser montada.
+// Reduz uma imagem RGBA para caber em maxSide, pela media de cada bloco de pixels.
+// Devolve nullptr (e nao mexe em nada) quando ja cabe; o resultado e liberado com free().
+inline unsigned char* shrinkRGBA(const unsigned char* src, int width, int height, int maxSide, int& outW, int& outH)
+{
+    if (!src || width <= 0 || height <= 0 || (width <= maxSide && height <= maxSide))
+        return nullptr;
+    float scale = (float)maxSide / (float)std::max(width, height);
+    outW        = std::max(1, (int)((float)width * scale + 0.5f));
+    outH        = std::max(1, (int)((float)height * scale + 0.5f));
+    auto* dst   = (unsigned char*)std::malloc((size_t)outW * outH * 4);
+    if (!dst)
+        return nullptr;
+    for (int y = 0; y < outH; y++)
+    {
+        int y0 = y * height / outH;
+        int y1 = std::max(y0 + 1, (y + 1) * height / outH);
+        for (int x = 0; x < outW; x++)
+        {
+            int x0 = x * width / outW;
+            int x1 = std::max(x0 + 1, (x + 1) * width / outW);
+            // Media ponderada pelo alfa: borda transparente nao escurece a cor.
+            uint32_t r = 0, g = 0, b = 0, alpha = 0, count = 0;
+            for (int sy = y0; sy < y1; sy++)
+            {
+                const unsigned char* p = src + ((size_t)sy * width + x0) * 4;
+                for (int sx = x0; sx < x1; sx++, p += 4)
+                {
+                    r += p[0] * p[3];
+                    g += p[1] * p[3];
+                    b += p[2] * p[3];
+                    alpha += p[3];
+                    count++;
+                }
+            }
+            unsigned char* out = dst + ((size_t)y * outW + x) * 4;
+            out[0] = alpha ? (unsigned char)(r / alpha) : 0;
+            out[1] = alpha ? (unsigned char)(g / alpha) : 0;
+            out[2] = alpha ? (unsigned char)(b / alpha) : 0;
+            out[3] = (unsigned char)(alpha / count);
+        }
+    }
+    return dst;
+}
+
 inline NVGcolor CREAM;
 inline NVGcolor INK;
 inline NVGcolor MUTED;
@@ -275,8 +320,28 @@ class TextureView : public brls::View
     float radius;
 };
 
-// Icone de botao do controle desenhado a mao: circulo (A, B, X, Y) ou pilula (L, R),
-// preenchido com a cor do texto e a letra vazada, como no rodape da HOME do sistema.
+// Simbolo da fonte do sistema (NintendoExt, carregada pelo borealis como FONT_SWITCH_ICONS)
+// para cada tecla das dicas; nullptr se a tecla nao tiver simbolo. Os mesmos codigos que o
+// borealis usa nas dicas dele (hint.cpp) e o HOME original mostra no rodape.
+inline const char* buttonGlyph(const std::string& key)
+{
+    if (key == "A") return "";
+    if (key == "B") return "";
+    if (key == "X") return "";
+    if (key == "Y") return "";
+    if (key == "L") return "";
+    if (key == "R") return "";
+    if (key == "ZL") return "";
+    if (key == "ZR") return "";
+    if (key == "+") return "";
+    if (key == "-") return "";
+    if (key == "<>") return ""; // direcional com as setas esquerda e direita
+    return nullptr;
+}
+
+// Icone de botao do controle: o simbolo do sistema na cor do texto, como no rodape da HOME
+// original. Sem a fonte do sistema (ou tecla sem simbolo), desenha a mao: circulo (A, B, X, Y)
+// ou pilula (L, R...) preenchido com a cor do texto e a letra vazada.
 class ButtonIcon : public brls::View
 {
   public:
@@ -285,12 +350,40 @@ class ButtonIcon : public brls::View
     {
         float h = 30;
         float w = key.size() > 1 || key == "L" || key == "R" ? 40 : 30;
+        const char* glyph = buttonGlyph(key);
+        int icons         = brls::Application::getFont(brls::FONT_SWITCH_ICONS);
+        NVGcontext* vg    = brls::Application::getNVGContext();
+        if (glyph && icons != brls::FONT_INVALID && vg)
+        {
+            // Largura do simbolo na fonte (L, ZL e o direcional nao sao quadrados).
+            nvgSave(vg);
+            nvgFontFaceId(vg, icons);
+            nvgFontSize(vg, GLYPH_SIZE);
+            float advance = nvgTextBounds(vg, 0, 0, glyph, nullptr, nullptr);
+            nvgRestore(vg);
+            if (advance > 0)
+            {
+                this->glyph = glyph;
+                this->face  = icons;
+                w           = std::ceil(advance);
+            }
+        }
         setDimensions(w, h);
     }
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
         brls::FrameContext* ctx) override
     {
+        if (glyph)
+        {
+            nvgFontFaceId(vg, face);
+            nvgFontSize(vg, GLYPH_SIZE);
+            nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+            nvgFillColor(vg, a(INK));
+            nvgText(vg, x + width / 2, y + height / 2, glyph, nullptr);
+            return;
+        }
+
         nvgBeginPath(vg);
         if (width > height)
             nvgRoundedRect(vg, x, y, width, height, height / 2);
@@ -310,7 +403,10 @@ class ButtonIcon : public brls::View
     }
 
   private:
+    static constexpr float GLYPH_SIZE = 32; // o simbolo ocupa ~30 px de altura, como o icone antigo
     std::string key;
+    const char* glyph = nullptr;
+    int face          = brls::FONT_INVALID;
 };
 
 // Botao do controle de cada icone das dicas; -1 se nao for um botao.

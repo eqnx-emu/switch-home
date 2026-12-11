@@ -5,10 +5,12 @@
 #include "performance_activity.hpp"
 #include "sysclk.hpp"
 #include "system_applet.hpp"
+#include "theme.hpp"
 #include "ui.hpp"
 #include "i18n.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <memory>
 #include <switch.h>
@@ -387,6 +389,111 @@ void HomeActivity::openQuickPanel()
             return true;
         },
         true, true);
+
+    // Tema: Claro, Escuro ou Auto, aplicado na hora. Esquerda/direita escolhe, A passa
+    // para o proximo, toque no segmento escolhe direto.
+    auto* themeBox = new brls::Box(brls::Axis::COLUMN);
+    themeBox->setMarginTop(14);
+    themeBox->setPadding(12, 16, 12, 16);
+    themeBox->setCornerRadius(14);
+    themeBox->setBackgroundColor(BAND);
+    themeBox->setFocusable(true);
+    themeBox->setHighlightCornerRadius(16);
+    themeBox->setHideHighlightBackground(true);
+    auto* themeLine = new brls::Box(brls::Axis::ROW);
+    themeLine->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
+    themeLine->addView(makeLabel(tr("Tema"), TEXT_BOLD, 18, INK));
+    auto* themeText = makeLabel("", TEXT_BOLD, 18, MUTED);
+    themeText->setHorizontalAlign(brls::HorizontalAlign::RIGHT);
+    themeLine->addView(themeText);
+    themeBox->addView(themeLine);
+    auto* segRow = new brls::Box(brls::Axis::ROW);
+    segRow->setMarginTop(10);
+    struct Segment
+    {
+        brls::Box* box;
+        brls::Label* label;
+    };
+    auto segments = std::make_shared<std::array<Segment, 3>>();
+    const char* segNames[3] = { "Claro", "Escuro", "Auto" }; // ordem de theme::Mode
+    for (int i = 0; i < 3; i++)
+    {
+        auto* seg = new brls::Box(brls::Axis::ROW);
+        seg->setGrow(1);
+        seg->setWidth(1);
+        seg->setHeight(36);
+        seg->setCornerRadius(10);
+        seg->setAlignItems(brls::AlignItems::CENTER);
+        seg->setJustifyContent(brls::JustifyContent::CENTER);
+        if (i)
+            seg->setMarginLeft(6);
+        auto* label = makeLabel(tr(segNames[i]), TEXT_BOLD, 16, INK);
+        label->setHorizontalAlign(brls::HorizontalAlign::CENTER);
+        seg->addView(label);
+        segRow->addView(seg);
+        (*segments)[i] = { seg, label };
+    }
+    themeBox->addView(segRow);
+    drawer->addView(themeBox);
+    auto paintTheme = [segments, themeText]
+    {
+        int current = (int)theme::mode();
+        for (int i = 0; i < 3; i++)
+        {
+            bool on = i == current;
+            (*segments)[i].box->setBackgroundColor(on ? INK : SURFACE);
+            (*segments)[i].label->setTextColor(on ? CREAM : INK);
+        }
+        std::string text;
+        if (current == (int)theme::Mode::Auto)
+        {
+            std::string next = theme::nextChange();
+            const char* now  = theme::wantDark() ? "Auto, escuro ate %s" : "Auto, claro ate %s";
+            text = next.empty() ? std::string(tr("Auto")) : i18n::format(tr(now), next.c_str());
+        }
+        else
+            text = tr(current == (int)theme::Mode::Dark ? "Escuro" : "Claro");
+        themeText->setText(text);
+    };
+    paintTheme();
+    auto setTheme = [this, paintTheme](int index)
+    {
+        index = std::clamp(index, 0, 2);
+        if (index == (int)theme::mode())
+            return;
+        theme::setMode((theme::Mode)index);
+        applyThemeNow(theme::wantDark());
+        paintTheme(); // recolorTree ja trocou as cores; repinta o segmento escolhido
+        if (darkTheme != theme::wantDark())
+            showToast("O pacote de tema ativo define claro ou escuro");
+    };
+    themeBox->registerAction("", brls::BUTTON_NAV_LEFT,
+        [setTheme](brls::View*)
+        {
+            setTheme((int)theme::mode() - 1);
+            return true;
+        },
+        true);
+    themeBox->registerAction("", brls::BUTTON_NAV_RIGHT,
+        [setTheme](brls::View*)
+        {
+            setTheme((int)theme::mode() + 1);
+            return true;
+        },
+        true);
+    themeBox->registerClickAction(
+        [setTheme](brls::View*)
+        {
+            setTheme(((int)theme::mode() + 1) % 3);
+            return true;
+        });
+    for (int i = 0; i < 3; i++)
+        (*segments)[i].box->addGestureRecognizer(new brls::TapGestureRecognizer(
+            [setTheme, i](brls::TapGestureStatus status, brls::Sound*)
+            {
+                if (status.state == brls::GestureState::END)
+                    setTheme(i);
+            }));
 
     // Resumo do sys-clk: abre a tela Desempenho.
     std::string perfText = tr("sys-clk desligado");

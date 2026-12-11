@@ -879,7 +879,7 @@ index b42b5040..9ef7fb02 100644
      float contentWidth = this->getContentWidth();
      float rightLimit   = contentWidth - this->getScrollingAreaWidth();
 diff --git a/library/lib/views/scrolling_frame.cpp b/library/lib/views/scrolling_frame.cpp
-index 6dd29f15..7d72a087 100644
+index 6dd29f15..cc51b27f 100644
 --- a/library/lib/views/scrolling_frame.cpp
 +++ b/library/lib/views/scrolling_frame.cpp
 @@ -153,6 +153,9 @@ void ScrollingFrame::naturalScrollingBehaviour()
@@ -905,7 +905,7 @@ index 6dd29f15..7d72a087 100644
  
      if (animated)
      {
-@@ -545,8 +553,16 @@ bool ScrollingFrame::updateScrolling(bool animated)
+@@ -545,8 +553,21 @@ bool ScrollingFrame::updateScrolling(bool animated)
          parent = parent->getParent();
      }
  
@@ -918,7 +918,12 @@ index 6dd29f15..7d72a087 100644
 +    float itemBottom   = localY + itemHeight;
 +    float newScroll    = this->contentOffsetY;
 +    if (itemTop - margin < newScroll)
++    {
 +        newScroll = itemTop - margin;
++        // Subindo perto do topo volta ao inicio: senao o titulo da 1a secao fica cortado.
++        if (newScroll < 2 * margin)
++            newScroll = 0;
++    }
 +    else if (itemBottom + margin > newScroll + this->getHeight())
 +        newScroll = itemBottom + margin - this->getHeight();
  

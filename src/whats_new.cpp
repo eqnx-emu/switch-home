@@ -22,6 +22,18 @@ const std::vector<Notes>& all()
 {
     static const std::vector<Notes> notes = {
         {
+            "0.6.0",
+            "11/12/2026",
+            {
+                "Icones dos botoes iguais aos do sistema do Switch",
+                "Tema claro, escuro ou automatico direto no painel rapido",
+                "Ultima captura na tela de bloqueio, com degrade (Configuracoes > Captura na tela de bloqueio)",
+            },
+            {
+                "Lista de Configuracoes anda um item por toque, sem pular dois",
+            },
+        },
+        {
             "0.5.0",
             "10/12/2026",
             {

@@ -1,6 +1,7 @@
 // Tela de bloqueio do Switch Home (layout B aprovado).
 
 #include "lock_activity.hpp"
+#include "config.hpp"
 #include "pin.hpp"
 #include "system_applet.hpp"
 #include "ui.hpp"
@@ -9,9 +10,76 @@
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
+#include <memory>
+#include <tuple>
+#include <vector>
 #include <switch.h>
+#include <borealis/extern/nanovg/stb_image.h> // so declaracoes (a implementacao vem do nanovg.c)
 
 using namespace ui;
+
+// Ultima captura do Album atras da tela: 16:9 no canto de cima a direita, do topo ate a
+// faixa. Ate o meio da tela fica coberta pelo fundo do tema (relogio e usuario legiveis);
+// do meio para a direita aparece aos poucos. Veus leves em cima (status) e embaixo.
+class LockCapture : public brls::View
+{
+  public:
+    explicit LockCapture(float bandHeight)
+    {
+        float height = 720 - bandHeight;
+        setPositionType(brls::PositionType::ABSOLUTE);
+        setPositionTop(0);
+        setPositionRight(0);
+        setDimensions(std::round(height * 16 / 9), height);
+        fade.reset(0);
+    }
+
+    void show(int texture)
+    {
+        image = texture;
+        fade.stop();
+        fade.reset(0);
+        fade.addStep(1, 320, brls::EasingFunction::quadraticOut);
+        fade.start();
+    }
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+        brls::FrameContext* ctx) override
+    {
+        if (!image)
+            return;
+        float k = fade.getValue() * a(nvgRGBAf(1, 1, 1, 1)).a;
+        if (k <= 0)
+            return;
+        nvgBeginPath(vg);
+        nvgRect(vg, x, y, width, height);
+        nvgFillPaint(vg, nvgImagePattern(vg, x, y, width, height, 0, image, k));
+        nvgFill(vg);
+
+        auto tone = [k](float alpha) { return nvgRGBAf(CREAM.r, CREAM.g, CREAM.b, alpha * k); };
+        auto band = [vg](float bx, float by, float bw, float bh, NVGpaint paint)
+        {
+            nvgBeginPath(vg);
+            nvgRect(vg, bx, by, bw, bh);
+            nvgFillPaint(vg, paint);
+            nvgFill(vg);
+        };
+        // Sem antialias: bordas suavizadas de faixas vizinhas desenhavam uma linha na emenda.
+        nvgShapeAntiAlias(vg, 0);
+        float middle = std::max(0.0f, 640 - x), fadeEnd = std::max(middle + 1, 1000 - x);
+        band(x, y, middle, height, nvgLinearGradient(vg, x, 0, x + middle, 0, tone(1), tone(1)));
+        band(x + middle, y, fadeEnd - middle, height,
+            nvgLinearGradient(vg, x + middle, 0, x + fadeEnd, 0, tone(1), tone(0)));
+        band(x, y, width, 140, nvgLinearGradient(vg, 0, y, 0, y + 140, tone(0.85f), tone(0)));
+        band(x, y + height - 128, width, 128,
+            nvgLinearGradient(vg, 0, y + height - 128, 0, y + height, tone(0), tone(0.6f)));
+        nvgShapeAntiAlias(vg, 1);
+    }
+
+  private:
+    int image = 0;
+    brls::Animatable fade;
+};
 
 // Tres bolinhas de progresso: cheias ate o numero de toques no A.
 class LockDots : public brls::View
@@ -221,6 +289,86 @@ LockActivity::~LockActivity()
     timer.stop();
     if (avatarTexture)
         nvgDeleteImage(brls::Application::getNVGContext(), avatarTexture);
+    if (captureTexture)
+        nvgDeleteImage(brls::Application::getNVGContext(), captureTexture);
+}
+
+void LockActivity::loadCapture()
+{
+    auto token = alive;
+    brls::async(
+        [this, token]
+        {
+            // Foto mais recente do Album (console e cartao), de qualquer jogo; videos ficam de fora.
+            std::vector<unsigned char> jpeg;
+            if (R_SUCCEEDED(capsaInitialize()))
+            {
+                auto newer = [](const CapsAlbumFileDateTime& x, const CapsAlbumFileDateTime& y)
+                {
+                    return std::tie(x.year, x.month, x.day, x.hour, x.minute, x.second, x.id)
+                        > std::tie(y.year, y.month, y.day, y.hour, y.minute, y.second, y.id);
+                };
+                CapsAlbumFileId best {};
+                u64 bestSize = 0;
+                for (CapsAlbumStorage storage : { CapsAlbumStorage_Nand, CapsAlbumStorage_Sd })
+                {
+                    u64 count = 0;
+                    if (R_FAILED(capsaGetAlbumFileCount(storage, &count)) || !count)
+                        continue;
+                    std::vector<CapsAlbumEntry> entries(std::min<u64>(count, 20000));
+                    u64 out = 0;
+                    if (R_FAILED(capsaGetAlbumFileList(storage, &out, entries.data(), entries.size())))
+                        continue;
+                    for (u64 i = 0; i < out && i < entries.size(); i++)
+                    {
+                        const CapsAlbumEntry& entry = entries[i];
+                        if (entry.file_id.content != CapsAlbumFileContents_ScreenShot || !entry.size)
+                            continue;
+                        if (!bestSize || newer(entry.file_id.datetime, best.datetime))
+                        {
+                            best     = entry.file_id;
+                            bestSize = entry.size;
+                        }
+                    }
+                }
+                // Uma foto do Album tem poucas centenas de KB; acima de 8 MB algo esta errado.
+                if (bestSize && bestSize <= 8 * 1024 * 1024)
+                {
+                    jpeg.resize(bestSize);
+                    u64 got = 0;
+                    if (R_SUCCEEDED(capsaLoadAlbumFile(&best, &got, jpeg.data(), jpeg.size())) && got)
+                        jpeg.resize(std::min<u64>(got, jpeg.size()));
+                    else
+                        jpeg.clear();
+                }
+                capsaExit();
+            }
+            int width = 0, height = 0;
+            unsigned char* data = nullptr;
+            if (!jpeg.empty())
+                data = stbi_load_from_memory(jpeg.data(), (int)jpeg.size(), &width, &height, nullptr, 4);
+            std::vector<unsigned char>().swap(jpeg);
+            std::shared_ptr<unsigned char> pixels(data, [](unsigned char* p) { if (p) stbi_image_free(p); });
+            // 1280x720 -> 640x360, como no destaque da HOME: metade fica coberta pelo degrade.
+            int smallW = 0, smallH = 0;
+            if (unsigned char* small = shrinkRGBA(data, width, height, 640, smallW, smallH))
+            {
+                pixels.reset(small, [](unsigned char* p) { std::free(p); });
+                width  = smallW;
+                height = smallH;
+            }
+            if (!pixels || width <= 0 || height <= 0)
+                return;
+            brls::sync(
+                [this, token, pixels, width, height]
+                {
+                    if (!*token || !captureView || captureTexture)
+                        return;
+                    captureTexture = nvgCreateImageRGBA(brls::Application::getNVGContext(), width, height, 0, pixels.get());
+                    if (captureTexture)
+                        captureView->show(captureTexture);
+                });
+        });
 }
 
 brls::View* LockActivity::createContentView()
@@ -239,6 +387,14 @@ brls::View* LockActivity::createContentView()
     // O A e tratado pela tela toda: sem isso o borealis pisca o "click pulse"
     // azul sobre os 1280x720 a cada toque.
     root->setHideClickAnimation(true);
+
+    // Ultima captura atras de tudo (carregada em segundo plano; aparece com fade).
+    if (config::getBool("lock_capture", true))
+    {
+        captureView = new LockCapture(pinMode ? 76 : 122);
+        root->addView(captureView);
+        loadCapture();
+    }
 
     // Topo: marca e status.
     auto* top = new brls::Box(brls::Axis::ROW);
@@ -293,8 +449,15 @@ brls::View* LockActivity::createContentView()
     }
     else if (!info.pausedTitle.empty())
     {
+        // Cartao translucido: o titulo do jogo segue legivel sobre a captura.
         auto* right = new brls::Box(brls::Axis::COLUMN);
-        right->setWidth(204);
+        right->setWidth(204 + 32);
+        right->setPadding(16, 16, 16, 16);
+        right->setMarginTop(-16);
+        right->setMarginRight(-16);
+        right->setAlignSelf(brls::AlignSelf::FLEX_START);
+        right->setCornerRadius(16);
+        right->setBackgroundColor(nvgRGBAf(CREAM.r, CREAM.g, CREAM.b, 0.82f));
         right->addView(makeLabel(tr("E M   P A U S A"), TEXT_BOLD, 13, INK));
 
         auto* cover = new brls::Box(brls::Axis::COLUMN);

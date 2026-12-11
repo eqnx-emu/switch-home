@@ -174,50 +174,6 @@ bool imageFits(const std::string& path, int maxWidth, int maxHeight)
 // borraria a capa na TV. So imagens maiores (capas personalizadas) encolhem.
 constexpr int ICON_MAX_SIDE = 256;
 
-// Reduz uma imagem RGBA para caber em maxSide, pela media de cada bloco de pixels.
-// Devolve nullptr (e nao mexe em nada) quando ja cabe; o resultado e liberado com free().
-unsigned char* shrinkRGBA(const unsigned char* src, int width, int height, int maxSide, int& outW, int& outH)
-{
-    if (!src || width <= 0 || height <= 0 || (width <= maxSide && height <= maxSide))
-        return nullptr;
-    float scale = (float)maxSide / (float)std::max(width, height);
-    outW        = std::max(1, (int)((float)width * scale + 0.5f));
-    outH        = std::max(1, (int)((float)height * scale + 0.5f));
-    auto* dst   = (unsigned char*)std::malloc((size_t)outW * outH * 4);
-    if (!dst)
-        return nullptr;
-    for (int y = 0; y < outH; y++)
-    {
-        int y0 = y * height / outH;
-        int y1 = std::max(y0 + 1, (y + 1) * height / outH);
-        for (int x = 0; x < outW; x++)
-        {
-            int x0 = x * width / outW;
-            int x1 = std::max(x0 + 1, (x + 1) * width / outW);
-            // Media ponderada pelo alfa: borda transparente nao escurece a cor.
-            uint32_t r = 0, g = 0, b = 0, alpha = 0, count = 0;
-            for (int sy = y0; sy < y1; sy++)
-            {
-                const unsigned char* p = src + ((size_t)sy * width + x0) * 4;
-                for (int sx = x0; sx < x1; sx++, p += 4)
-                {
-                    r += p[0] * p[3];
-                    g += p[1] * p[3];
-                    b += p[2] * p[3];
-                    alpha += p[3];
-                    count++;
-                }
-            }
-            unsigned char* out = dst + ((size_t)y * outW + x) * 4;
-            out[0] = alpha ? (unsigned char)(r / alpha) : 0;
-            out[1] = alpha ? (unsigned char)(g / alpha) : 0;
-            out[2] = alpha ? (unsigned char)(b / alpha) : 0;
-            out[3] = (unsigned char)(alpha / count);
-        }
-    }
-    return dst;
-}
-
 // Decodifica o icone uma unica vez e libera o JPEG.
 int textureFor(HomeGame& game)
 {

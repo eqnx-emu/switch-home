@@ -62,7 +62,7 @@ Os ajustes do Switch Home no borealis ficam em `patches/` e são aplicados autom
 ## Publicar uma versão
 
 ```sh
-git tag v0.5.0 && git push origin v0.5.0
+git tag v0.6.0 && git push origin v0.6.0
 ```
 
 O GitHub Actions compila e cria o Release com `exefs.nsp`, `romfs.bin` e `switch-home-sd.zip`.

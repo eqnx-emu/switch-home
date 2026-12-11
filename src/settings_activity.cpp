@@ -122,6 +122,7 @@ void chooseOption(const std::string& title, const std::vector<std::string>& opti
     scroll->setMarginTop(16);
     scroll->setGrow(1);
     scroll->setShrink(1);
+    scroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED); // 1 toque = 1 opcao
     scroll->setHeight((float)std::min<size_t>(options.size(), 7) * 64);
     auto* content = new VisibleColumn();
     brls::View* focus = nullptr;
@@ -268,6 +269,9 @@ brls::View* SettingsActivity::createContentView()
 
     auto* scroll = new brls::ScrollingFrame();
     scroll->setGrow(1);
+    // Cada toque no direcional troca 1 item e a lista rola so o necessario. No modo
+    // padrao (NATURAL) o toque perto da borda so rolava a lista sem trocar o item.
+    scroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
     // ScrollingFrame nao aceita padding (brls::fatal); o recuo fica todo na lista.
     list = new brls::Box(brls::Axis::COLUMN);
     list->setPadding(10 + 6, 64 + 6, 30 + 30, 64 + 6);
@@ -796,6 +800,13 @@ void SettingsActivity::buildHome()
             toast(on ? "A ultima captura do jogo aparece no destaque" : "Destaque sem capturas");
             if (changed)
                 changed();
+        });
+    addToggle(
+        "Captura na tela de bloqueio", [] { return config::getBool("lock_capture", true); },
+        [this](bool on)
+        {
+            config::setBool("lock_capture", on);
+            toast(on ? "A ultima captura aparece na tela de bloqueio" : "Tela de bloqueio sem capturas");
         });
     if (context.isDark && context.themeChanged)
     {
