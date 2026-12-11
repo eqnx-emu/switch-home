@@ -562,6 +562,12 @@ class TileIcon : public brls::View
             line(17, 10, 12, 15);
             line(4, 20, 20, 20);
         }
+        else if (kind == "phone")
+        {
+            // Celular: corpo arredondado e o traco do botao embaixo.
+            rect(6.5f, 2, 11, 20, 2.5f);
+            line(10.5f, 18, 13.5f, 18);
+        }
     }
 
   private:
@@ -575,7 +581,7 @@ inline std::string tileIconFor(const std::string& title)
     static const char* const map[][2] = { { "Album", "image" }, { "hbmenu", "grid" }, { "Controles", "pad" },
         { "Usuario", "user" }, { "Ajustes", "gear" }, { "Modulos", "chip" }, { "Desempenho", "gauge" },
         { "Navegador", "globe" }, { "Mii", "smile" }, { "Dormir", "moon" }, { "Reiniciar", "restart" },
-        { "Desligar", "power" }, { "Energia", "power" }, { "Estatisticas", "bars" }, { "Atualizar", "download" } };
+        { "Desligar", "power" }, { "Energia", "power" }, { "Estatisticas", "bars" }, { "Atualizar", "download" }, { "Celular", "phone" } };
     for (const auto& entry : map)
         if (title == entry[0] || title == tr(entry[0]))
             return entry[1];

@@ -172,3 +172,9 @@
 {"Capturas no destaque", "Captures in spotlight"},
 {"A ultima captura do jogo aparece no destaque", "The game's latest capture shows in the spotlight"},
 {"Destaque sem capturas", "Spotlight without captures"},
+// Tema automatico por horario
+{"Automatico (por horario)", "Automatic (by time)"},
+{"Automatico (claro agora)", "Automatic (light now)"},
+{"Automatico (escuro agora)", "Automatic (dark now)"},
+{"Claro a partir de", "Light from"},
+{"Escuro a partir de", "Dark from"},

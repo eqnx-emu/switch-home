@@ -13,9 +13,8 @@ struct SettingsContext
 {
     std::vector<std::pair<std::string, uint64_t>> hosts; // jogos que podem hospedar homebrew
     std::function<bool()> isDark;
-    std::function<void()> toggleTheme;
     std::function<void()> changed;      // alguma opcao do Switch Home mudou (sons, musica, fundo)
-    std::function<void()> themeChanged; // pacote de tema trocado: reaplica as cores na hora
+    std::function<void()> themeChanged; // tema/pacote mudou (ja gravado): reaplica as cores na hora
 };
 
 class SettingsActivity : public brls::Activity

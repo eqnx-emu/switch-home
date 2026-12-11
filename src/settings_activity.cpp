@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <memory>
 #include <cstring>
 #include <switch.h>
 #include <switch/applets/swkbd.h>
@@ -796,17 +797,69 @@ void SettingsActivity::buildHome()
             if (changed)
                 changed();
         });
-    if (context.isDark && context.toggleTheme)
+    if (context.isDark && context.themeChanged)
     {
-        auto isDark = context.isDark;
-        auto toggle = context.toggleTheme;
-        addRow("Tema", [isDark] { return std::string(tr(isDark() ? "Escuro" : "Claro")); },
-            [this, toggle, isDark]
+        auto isDark   = context.isDark;
+        auto applied  = context.themeChanged;
+        auto hourRows = std::make_shared<std::vector<brls::View*>>();
+        // Horarios so aparecem no Automatico (view GONE nao recebe foco).
+        auto showHours = [hourRows]
+        {
+            bool on = theme::mode() == theme::Mode::Auto;
+            for (auto* row : *hourRows)
+                row->setVisibility(on ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        };
+        auto hourText = [](int hour)
+        {
+            char text[8];
+            std::snprintf(text, sizeof text, "%02d:00", hour);
+            return std::string(text);
+        };
+        addRow("Tema",
+            []
             {
-                bool before = isDark();
-                toggle();
-                toast(isDark() == before ? "O pacote de tema ativo define claro ou escuro" : "Tema aplicado");
+                theme::Mode mode = theme::mode();
+                if (mode == theme::Mode::Auto)
+                    return std::string(tr(theme::wantDark() ? "Automatico (escuro agora)" : "Automatico (claro agora)"));
+                return std::string(tr(mode == theme::Mode::Dark ? "Escuro" : "Claro"));
+            },
+            [this, isDark, applied, showHours]
+            {
+                // Ordem igual a theme::Mode (Light, Dark, Auto).
+                std::vector<std::string> names = { tr("Claro"), tr("Escuro"), tr("Automatico (por horario)") };
+                chooseOption("Tema", names, (int)theme::mode(),
+                    [this, isDark, applied, showHours](int index)
+                    {
+                        theme::setMode((theme::Mode)index);
+                        applied();
+                        toast(isDark() != theme::wantDark() ? "O pacote de tema ativo define claro ou escuro" : "Tema aplicado");
+                        showHours();
+                        refresh();
+                    });
             });
+        for (bool light : { true, false })
+        {
+            const char* title = light ? "Claro a partir de" : "Escuro a partir de";
+            addRow(title, [light, hourText] { return hourText(light ? theme::lightHour() : theme::darkHour()); },
+                [this, light, title, applied, hourText]
+                {
+                    std::vector<std::string> hours;
+                    for (int hour = 0; hour < 24; hour++)
+                        hours.push_back(hourText(hour));
+                    chooseOption(title, hours, light ? theme::lightHour() : theme::darkHour(),
+                        [this, light, applied](int index)
+                        {
+                            if (light)
+                                theme::setHours(index, theme::darkHour());
+                            else
+                                theme::setHours(theme::lightHour(), index);
+                            applied();
+                            refresh();
+                        });
+                });
+            hourRows->push_back(rows.back().value->getParent());
+        }
+        showHours();
     }
 
     addToggle(

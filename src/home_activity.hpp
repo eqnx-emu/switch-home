@@ -81,6 +81,7 @@ class HomeActivity : public brls::Activity
 
     Tab currentTab = Tab::Games;
     bool darkTheme = false;
+    bool themeWanted = false; // ultimo claro/escuro pedido (o Automatico compara com o relogio)
     bool psmReady  = false;
     bool nifmReady = false;
     int  clockTick = 0;
@@ -125,6 +126,7 @@ class HomeActivity : public brls::Activity
     brls::Box* systemBox      = nullptr;
     brls::Box* systemFirstRow = nullptr;
     brls::Label* themeValue   = nullptr;
+    brls::Label* userValue    = nullptr; // subtitulo do bloco Usuario (nome mostrado)
     brls::Label* updateValue  = nullptr;
     brls::Label* statsValue   = nullptr;
     brls::Box* toastBox       = nullptr;
@@ -271,7 +273,10 @@ class HomeActivity : public brls::Activity
     void openHomebrew(const HomeGame& game);
     void openControllers();
     void openUserSelector();
-    void toggleTheme(bool quiet = false);
+    void openUserMenu();          // bloco Usuario: perfil, nome e foto
+    void reloadProfile();         // rele nome/foto do usuario atual e atualiza o topo
+    void refreshProfileView();
+    void openPhoneLink();         // QR code da pagina de ajustes no celular
     void applyThemeNow(bool dark);
     void closeRunningApp();
     void startGame(uint64_t programId, const std::string& title);

@@ -9,6 +9,8 @@
 #include "background_activity.hpp"
 #include "performance_activity.hpp"
 #include "pin.hpp"
+#include "profile.hpp"
+#include "remote.hpp"
 #include "settings_activity.hpp"
 #include "shortcuts.hpp"
 #include "stats_activity.hpp"
@@ -38,6 +40,7 @@
 #include <switch.h>
 #include <switch/applets/hid_la.h>
 #include <switch/applets/psel.h>
+#include <qrcodegen.h>
 
 using namespace ui;
 
@@ -793,7 +796,8 @@ void readNroAssets(HomeGame& game)
 
 HomeActivity::HomeActivity()
 {
-    darkTheme = theme::apply(readDarkTheme());
+    themeWanted = theme::wantDark();
+    darkTheme   = theme::apply(themeWanted);
     loadCardSize();
 
 #ifdef __SWITCH__
@@ -2968,8 +2972,19 @@ void HomeActivity::updateClock()
 
     // Jogo na frente: ninguem ve o relogio, a bateria nem a rede (pedidos ao psm e
     // ao nifm a cada 15 s a toa). Atualiza ao voltar (callbacks.shown).
+    // Servidor do celular fechado: libera a thread (nao espera).
+    remote::reap();
+
     if (!sysapp::inForeground())
         return;
+
+    // Tema automatico: troca quando a hora passa do limite (com a HOME na frente).
+    if (theme::isAuto())
+    {
+        bool want = theme::wantDark();
+        if (want != themeWanted)
+            applyThemeNow(want);
+    }
 
     std::time_t now = std::time(nullptr);
     std::tm local {};
@@ -3162,6 +3177,26 @@ void HomeActivity::loadProfile()
     if (found)
     {
         currentUid = uid;
+        // Nome e foto proprios do Switch Home vencem os da conta.
+        const std::string id = profile::idOf(uid);
+        remote::setCurrentUser(id);
+        std::string ownName = profile::customName(id);
+        if (profile::hasCustomPhoto(id))
+        {
+            if (FILE* file = std::fopen(profile::avatarPath(id).c_str(), "rb"))
+            {
+                std::fseek(file, 0, SEEK_END);
+                long size = std::ftell(file);
+                std::fseek(file, 0, SEEK_SET);
+                if (size > 0 && (size_t)size <= profile::AVATAR_MAX_BYTES)
+                {
+                    avatar.resize((size_t)size);
+                    if (std::fread(avatar.data(), 1, avatar.size(), file) != avatar.size())
+                        avatar.clear();
+                }
+                std::fclose(file);
+            }
+        }
         AccountProfile profile;
         if (R_SUCCEEDED(accountGetProfile(&profile, uid)))
         {
@@ -3171,7 +3206,7 @@ void HomeActivity::loadProfile()
                 profileName = base.nickname;
 
             u32 size = 0;
-            if (R_SUCCEEDED(accountProfileGetImageSize(&profile, &size)) && size > 0 && size < 512 * 1024)
+            if (avatar.empty() && R_SUCCEEDED(accountProfileGetImageSize(&profile, &size)) && size > 0 && size < 512 * 1024)
             {
                 avatar.resize(size);
                 u32 actual = 0;
@@ -3182,6 +3217,8 @@ void HomeActivity::loadProfile()
             }
             accountProfileClose(&profile);
         }
+        if (!ownName.empty())
+            profileName = ownName;
     }
     accountExit();
 #endif
@@ -3248,14 +3285,14 @@ void HomeActivity::buildSystemTab()
         return;
     systemBuilt = true;
 
-    // Grade 6x2 de atalhos (11 blocos). Navegacao vertical por coluna.
+    // Grade 6x2 de atalhos (12 blocos). Navegacao vertical por coluna.
     const int COLUMNS = 6;
     std::vector<brls::Box*> tiles;
     // Abre o Album. Com override_key_0=R no Atmosphere, segurar R abre o hbmenu.
     tiles.push_back(makeTile("Album", "R: hbmenu", [this] { openAlbum(); }));
     tiles.push_back(makeTile("Controles", "parear e ordem", [this] { openControllers(); }));
     tiles.push_back(makeTile("Usuario", profileName.empty() ? "trocar perfil" : profileName,
-        [this] { openUserSelector(); }));
+        [this] { openUserMenu(); }, &userValue));
     tiles.push_back(makeTile("Ajustes", "console e HOME", [this] { openSettings(); }));
     tiles.push_back(makeTile("Modulos", "segundo plano",
         [] { brls::Application::pushActivity(new BackgroundActivity()); }));
@@ -3265,9 +3302,10 @@ void HomeActivity::buildSystemTab()
     tiles.push_back(makeTile("Navegador", "abrir um site", [this] { openBrowser(); }));
     tiles.push_back(makeTile("Mii", "criar e editar", [this] { openMii(); }));
     // Dormir, Reiniciar e Desligar num bloco so: abre o mesmo menu do botao power.
-    tiles.push_back(makeTile("Energia", "descansar e desligar", [this] { openPowerMenu(); }));
+    tiles.push_back(makeTile("Energia", "sono e desligar", [this] { openPowerMenu(); }));
     tiles.push_back(makeTile("Atualizar", i18n::format(tr("versao %s"), updater::currentVersion()),
         [this] { checkUpdate(true); }, &updateValue));
+    tiles.push_back(makeTile("Celular", "ajustes via QR", [this] { openPhoneLink(); }));
 
     for (size_t start = 0; start < tiles.size(); start += COLUMNS)
     {
@@ -3412,11 +3450,23 @@ void HomeActivity::openUserSelector()
         selectedUid[0] = selected.uid[0];
         selectedUid[1] = selected.uid[1];
     }
+    reloadProfile();
+}
+
+void HomeActivity::reloadProfile()
+{
     profileName.clear();
     avatar.clear();
     loadProfile();
+    refreshProfileView();
+}
+
+void HomeActivity::refreshProfileView()
+{
     if (profileLabel)
         profileLabel->setText(profileName.empty() ? std::string(tr("Usuario")) : profileName);
+    if (userValue)
+        userValue->setText(profileName.empty() ? std::string(tr("trocar perfil")) : profileName);
     if (avatarImage && !avatar.empty())
     {
         avatarImage->setImageFromMem(avatar.data(), (int)avatar.size());
@@ -3439,26 +3489,14 @@ void HomeActivity::openUserSelector()
     }
 }
 
-void HomeActivity::toggleTheme(bool quiet)
-{
-    bool wanted = !darkTheme;
-    writeDarkTheme(wanted);
-    applyThemeNow(wanted);
-    if (quiet)
-        return; // Ajustes mostra o proprio aviso
-    if (darkTheme != wanted)
-        showToast("O pacote de tema ativo define claro ou escuro.");
-    else
-        showToast(darkTheme ? "Tema escuro aplicado." : "Tema claro aplicado.");
-}
-
 // Aplica a paleta nova na hora: recolore as telas abertas da paleta antiga para a nova.
 // Views desenhadas a mao ja leem INK/CREAM a cada quadro. Fundo, icones e musica do pacote
 // so trocam ao reabrir o HOME.
 void HomeActivity::applyThemeNow(bool dark)
 {
-    auto from = ui::palette();
-    darkTheme = theme::apply(dark);
+    auto from   = ui::palette();
+    themeWanted = dark;
+    darkTheme   = theme::apply(dark);
     auto to   = ui::palette();
     for (auto* activity : brls::Application::getActivitiesStack())
         if (activity && activity->getContentView())
@@ -6065,17 +6103,12 @@ void HomeActivity::openSettingsNow()
     for (const auto& game : games)
         if (game.programId)
             context.hosts.emplace_back(game.title, game.programId);
-    context.isDark      = [this] { return darkTheme; };
-    auto token          = alive;
-    context.toggleTheme = [this, token]
-    {
-        if (*token)
-            toggleTheme(true);
-    };
+    context.isDark       = [this] { return darkTheme; };
+    auto token           = alive;
     context.themeChanged = [this, token]
     {
         if (*token)
-            applyThemeNow(readDarkTheme());
+            applyThemeNow(theme::wantDark());
     };
     context.changed     = [this, token]
     {
@@ -6608,4 +6641,323 @@ void HomeActivity::pollVerify()
             (unsigned)(R_FAILED(rc) ? rc : detail));
         showToast(msg);
     }
+}
+
+// ------------------------------------------------------------ usuario e celular
+
+void HomeActivity::openUserMenu()
+{
+    const bool known     = accountUidIsValid(&currentUid);
+    const std::string id = known ? profile::idOf(currentUid) : std::string();
+    const bool custom    = known && (!profile::customName(id).empty() || profile::hasCustomPhoto(id));
+
+    // Nome e foto valem so no Switch Home (a conta do console nao muda).
+    std::vector<std::string> options = { tr("Trocar perfil") };
+    if (known)
+    {
+        options.push_back(tr("Trocar nome"));
+        options.push_back(tr("Trocar foto pelo celular"));
+    }
+    if (custom)
+        options.push_back(tr("Usar nome e foto da conta"));
+
+    auto token = alive;
+    chooseOption("Usuario", options, -1,
+        [this, token, id](int index)
+        {
+            if (!*token)
+                return;
+            if (index == 0)
+                openUserSelector();
+            else if (index == 1)
+            {
+                std::string text;
+                if (!askText("Nome no Switch Home", profileName, (int)profile::NAME_MAX_CHARS, text))
+                    return;
+                std::string saved = profile::setCustomName(id, text);
+                reloadProfile();
+                showToast(saved.empty() ? "Nome da conta de volta." : "Nome atualizado.");
+            }
+            else if (index == 2)
+                openPhoneLink();
+            else if (index == 3)
+            {
+                profile::setCustomName(id, "");
+                profile::removeCustomPhoto(id);
+                reloadProfile();
+                showToast("Nome e foto da conta de volta.");
+            }
+        });
+}
+
+namespace
+{
+// QR code desenhado em modulos (cor fixa escura sobre cartao branco nos dois temas,
+// com margem de 4 modulos para a camera achar o codigo).
+class QrView : public brls::View
+{
+  public:
+    QrView() { setDimensions(300, 300); }
+
+    void setText(const std::string& text)
+    {
+        modules.clear();
+        size = 0;
+        std::vector<uint8_t> qr(qrcodegen_BUFFER_LEN_MAX), temp(qrcodegen_BUFFER_LEN_MAX);
+        if (!qrcodegen_encodeText(text.c_str(), temp.data(), qr.data(), qrcodegen_Ecc_MEDIUM, qrcodegen_VERSION_MIN,
+                qrcodegen_VERSION_MAX, qrcodegen_Mask_AUTO, true))
+            return;
+        size = qrcodegen_getSize(qr.data());
+        modules.resize((size_t)size * size);
+        for (int row = 0; row < size; row++)
+            for (int col = 0; col < size; col++)
+                modules[(size_t)row * size + col] = qrcodegen_getModule(qr.data(), col, row);
+    }
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+        brls::FrameContext* ctx) override
+    {
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, x, y, width, height, 14);
+        nvgFillColor(vg, a(nvgRGB(255, 255, 255)));
+        nvgFill(vg);
+        if (size <= 0)
+            return;
+        const float cell = std::floor(std::min(width, height) / (float)(size + 8));
+        const float left = x + std::floor((width - cell * size) / 2);
+        const float top  = y + std::floor((height - cell * size) / 2);
+        nvgBeginPath(vg);
+        for (int row = 0; row < size; row++)
+            for (int col = 0; col < size; col++)
+                if (modules[(size_t)row * size + col])
+                    nvgRect(vg, left + col * cell, top + row * cell, cell, cell);
+        nvgFillColor(vg, a(nvgRGB(0x1d, 0x1a, 0x14)));
+        nvgFill(vg);
+    }
+
+  private:
+    std::vector<bool> modules;
+    int size = 0;
+};
+
+// Some junto com a tela do QR (B, HOME ou outra tela por cima fechando tudo):
+// marca a tela como fechada e manda o servidor parar.
+class PhoneServerGuard : public brls::View
+{
+  public:
+    explicit PhoneServerGuard(std::shared_ptr<bool> flag)
+        : flag(std::move(flag))
+    {
+        setDimensions(0, 0);
+    }
+    ~PhoneServerGuard() override
+    {
+        *flag = false;
+        remote::stop();
+    }
+    void draw(NVGcontext*, float, float, float, float, brls::Style, brls::FrameContext*) override { }
+
+  private:
+    std::shared_ptr<bool> flag;
+};
+
+struct PhoneScreen
+{
+    std::shared_ptr<bool> open = std::make_shared<bool>(true);
+    std::string pin;
+    std::string address;
+    int tries                = 0;
+    QrView* qr               = nullptr;
+    brls::Label* addrLabel   = nullptr;
+    brls::Label* pinLabel    = nullptr;
+    brls::Label* statusLabel = nullptr;
+
+    void showCode()
+    {
+        pinLabel->setText(pin);
+        addrLabel->setText(address.empty() ? std::string("...") : address);
+        if (!address.empty())
+            qr->setText("http://" + address + "/?pin=" + pin);
+    }
+    void status(const std::string& text, bool strong = false)
+    {
+        statusLabel->setText(text);
+        statusLabel->setTextColor(strong ? INK : MUTED);
+    }
+};
+
+// O servidor anterior pode ainda estar fechando (ate ~5 s): tenta de novo a cada 0,5 s.
+void startPhoneServer(std::shared_ptr<PhoneScreen> screen, remote::Events events)
+{
+    if (!*screen->open)
+        return;
+    if (remote::start(screen->pin, events))
+        return;
+    if (++screen->tries > 30)
+    {
+        screen->status(tr("Nao foi possivel abrir a conexao."), true);
+        return;
+    }
+    brls::delay(500, [screen, events] { startPhoneServer(screen, events); });
+}
+} // namespace
+
+void HomeActivity::openPhoneLink()
+{
+    auto screen = std::make_shared<PhoneScreen>();
+    screen->pin = remote::makePin();
+
+    auto* backdrop = new brls::Box(brls::Axis::COLUMN);
+    backdrop->setGrow(1);
+    backdrop->setBackgroundColor(nvgRGBA(0, 0, 0, 170));
+    backdrop->setAlignItems(brls::AlignItems::CENTER);
+    backdrop->setJustifyContent(brls::JustifyContent::CENTER);
+
+    // Sem botoes: o proprio painel fica com o foco (sem moldura) e recebe B e X.
+    auto* sheet = new brls::Box(brls::Axis::ROW);
+    sheet->setWidth(900);
+    sheet->setPadding(30, 30, 30, 30);
+    sheet->setCornerRadius(18);
+    sheet->setBackgroundColor(SURFACE);
+    sheet->setFocusable(true);
+    sheet->setHideHighlight(true);
+
+    screen->qr = new QrView();
+    sheet->addView(screen->qr);
+
+    const float SIDE = 900 - 60 - 300 - 34; // 506
+    auto* side = new brls::Box(brls::Axis::COLUMN);
+    side->setWidth(SIDE);
+    side->setMarginLeft(34);
+    side->addView(makeLabel(spaced(tr("SISTEMA")), TEXT_BOLD, 16, MUTED));
+    auto* title = makeLabel(tr("Abrir no celular"), DISPLAY_BOLD, 40, INK);
+    title->setMarginTop(4);
+    side->addView(title);
+
+    const char* steps[] = { "Aponte a camera do celular para o codigo", "A pagina abre ja conectada, sem digitar o PIN",
+        "Mude o que quiser. O Switch aplica na hora" };
+    for (int i = 0; i < 3; i++)
+    {
+        auto* step = new brls::Box(brls::Axis::ROW);
+        step->setMarginTop(12);
+        step->setAlignItems(brls::AlignItems::FLEX_START);
+        auto* num = new brls::Box(brls::Axis::COLUMN);
+        num->setDimensions(28, 28);
+        num->setCornerRadius(14);
+        num->setBackgroundColor(INK);
+        num->setAlignItems(brls::AlignItems::CENTER);
+        num->setJustifyContent(brls::JustifyContent::CENTER);
+        num->addView(makeLabel(std::to_string(i + 1), TEXT_BOLD, 15, SURFACE));
+        step->addView(num);
+        auto* text = makeLabel(tr(steps[i]), TEXT, 19, INK);
+        text->setWidth(SIDE - 40);
+        text->setMarginLeft(12);
+        step->addView(text);
+        side->addView(step);
+    }
+
+    auto* addr = new brls::Box(brls::Axis::ROW);
+    addr->setMarginTop(18);
+    addr->setPadding(12, 16, 12, 16);
+    addr->setCornerRadius(12);
+    addr->setBackgroundColor(CREAM);
+    addr->setAlignItems(brls::AlignItems::CENTER);
+    addr->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
+    screen->addrLabel = makeLabel("...", TEXT_BOLD, 21, INK);
+    addr->addView(screen->addrLabel);
+    auto* pinBox = new brls::Box(brls::Axis::ROW);
+    pinBox->setAlignItems(brls::AlignItems::CENTER);
+    pinBox->addView(makeLabel(spaced("PIN"), TEXT_BOLD, 15, MUTED));
+    screen->pinLabel = makeLabel(screen->pin, TEXT_BOLD, 24, INK);
+    screen->pinLabel->setMarginLeft(8);
+    pinBox->addView(screen->pinLabel);
+    addr->addView(pinBox);
+    side->addView(addr);
+
+    screen->statusLabel = makeLabel(tr("Preparando a rede..."), TEXT, 16, MUTED);
+    screen->statusLabel->setWidth(SIDE);
+    screen->statusLabel->setMarginTop(12);
+    side->addView(screen->statusLabel);
+
+    side->addView(new brls::Padding());
+    auto* hints = new brls::Box(brls::Axis::ROW);
+    hints->setMarginTop(14);
+    hints->addView(makeHint("B", tr("Fechar")));
+    hints->addView(makeHint("X", tr("Novo PIN")));
+    side->addView(hints);
+    sheet->addView(side);
+    sheet->addView(new PhoneServerGuard(screen->open));
+    backdrop->addView(sheet);
+
+    // Avisos do servidor chegam na thread dele: tudo volta para a interface antes.
+    auto token = alive;
+    auto onUi  = [token, screen](std::function<void()> work)
+    {
+        brls::sync([token, screen, work]
+        {
+            if (*token && *screen->open)
+                work();
+        });
+    };
+    remote::Events events;
+    events.ready = [screen, onUi](const std::string& address)
+    {
+        onUi([screen, address]
+        {
+            screen->address = address;
+            screen->showCode();
+            screen->status(tr("Celular e Switch na mesma rede Wi-Fi. Deixe esta tela aberta."));
+        });
+    };
+    events.failed = [screen, onUi](const std::string& error) { onUi([screen, error] { screen->status(tr(error), true); }); };
+    events.connected = [screen, onUi] { onUi([screen] { screen->status(tr("Celular conectado."), true); }); };
+    events.profileChanged = [this, screen, onUi](const std::string& id, const std::string& what)
+    {
+        onUi([this, screen, id, what]
+        {
+            bool current = accountUidIsValid(&currentUid) && profile::idOf(currentUid) == id;
+            if (current)
+                reloadProfile();
+            if (what == "reset")
+                screen->status(tr("Nome e foto da conta de volta."), true);
+            else if (what == "photo")
+                screen->status(current ? i18n::format(tr("Foto recebida do celular. Ja esta no perfil de %s."), profileName.c_str())
+                                       : std::string(tr("Foto recebida do celular.")),
+                    true);
+            else
+                screen->status(tr("Nome atualizado."), true);
+        });
+    };
+    events.themeChanged = [this, screen, onUi]
+    {
+        onUi([this, screen]
+        {
+            applyThemeNow(theme::wantDark());
+            screen->status(tr("Tema atualizado pelo celular."), true);
+        });
+    };
+
+    sheet->registerAction(tr("Fechar"), brls::BUTTON_B,
+        [](brls::View*)
+        {
+            remote::stop();
+            brls::Application::popActivity();
+            return true;
+        });
+    sheet->registerAction(tr("Novo PIN"), brls::BUTTON_X,
+        [screen, events](brls::View*)
+        {
+            screen->pin = remote::makePin();
+            remote::setPin(screen->pin);
+            screen->showCode();
+            screen->status(tr("PIN novo. Leia o codigo de novo no celular."), true);
+            // Servidor no ar: nada muda. Parou (PIN errado demais): sobe de novo assim que fechar.
+            screen->tries = 0;
+            startPhoneServer(screen, events);
+            return true;
+        });
+
+    brls::Application::pushActivity(new OverlayActivity(backdrop));
+    brls::Application::giveFocus(sheet);
+    startPhoneServer(screen, events);
 }

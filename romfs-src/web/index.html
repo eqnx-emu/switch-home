@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Switch Home</title>
+<style>
+@font-face{font-family:"Big Shoulders";font-weight:900;src:url("/fonts/big_shoulders_900.ttf")}
+@font-face{font-family:"Hanken Grotesk";font-weight:600;src:url("/fonts/hanken_grotesk_600.ttf")}
+@font-face{font-family:"Hanken Grotesk";font-weight:700;src:url("/fonts/hanken_grotesk_700.ttf")}
+:root{--cream:#f4f0e6;--ink:#1d1a14;--muted:#5a554a;--band:#d9d1bd;--surface:#e6dfcc;--ok:#2f8f5a;--bad:#b3412f}
+@media (prefers-color-scheme:dark){:root{--cream:#0a0910;--ink:#f4f0e6;--muted:#a19ca8;--band:#1b1924;--surface:#24212e}}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{background:var(--cream);color:var(--ink);font-family:"Hanken Grotesk",system-ui,sans-serif;font-weight:600;padding:22px 22px 32px;max-width:520px;margin:0 auto}
+button,input,select{font:inherit;color:inherit}
+.disp{font-family:"Big Shoulders",Impact,sans-serif;font-weight:900;text-transform:uppercase;line-height:1}
+.brand{display:flex;justify-content:space-between;align-items:center;font-size:20px;gap:12px}
+.ok{font-weight:700;font-size:12px;letter-spacing:.14em;color:var(--muted);display:flex;align-items:center;gap:6px;text-transform:uppercase;white-space:nowrap}
+.ok i{width:8px;height:8px;border-radius:4px;background:var(--ok);display:block}
+.ok.off i{background:var(--bad)}
+.tabs{display:flex;gap:6px;margin-top:18px;flex-wrap:wrap}
+.tab{padding:9px 16px;border-radius:99px;background:var(--surface);font-weight:700;font-size:15px;border:0;cursor:pointer}
+.tab.on{background:var(--ink);color:var(--cream)}
+.tab.soon{color:var(--muted);background:transparent;border:2px dashed var(--band);cursor:default}
+h1{font-size:40px;margin-top:22px}
+.lead{font-size:15px;color:var(--muted);margin-top:8px;line-height:1.4}
+.lbl{font-weight:700;font-size:12px;letter-spacing:.22em;color:var(--muted);margin-top:22px;text-transform:uppercase}
+.users{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.u{display:flex;align-items:center;gap:8px;padding:6px 14px 6px 6px;border-radius:99px;background:var(--surface);font-weight:700;font-size:15px;border:0;cursor:pointer}
+.u.on{background:var(--ink);color:var(--cream)}
+.av{width:28px;height:28px;border-radius:14px;overflow:hidden;background:#8a7f6a;display:grid;place-items:center;color:#fff;font-size:13px;flex:none}
+.av img{width:100%;height:100%;object-fit:cover;display:block}
+.row{display:flex;gap:8px;margin-top:10px}
+.field{flex:1;min-width:0;height:52px;border-radius:14px;border:2px solid transparent;background:var(--surface);padding:0 16px;font-weight:700;font-size:17px;outline:none}
+.field:focus{border-color:var(--ink)}
+.small{flex:none;height:52px;padding:0 18px;border-radius:14px;border:0;background:var(--ink);color:var(--cream);font-weight:700;font-size:15px;cursor:pointer}
+.hint{font-size:13px;color:var(--muted);margin-top:6px}
+.crop{position:relative;margin-top:12px;aspect-ratio:1;border-radius:18px;overflow:hidden;background:#000;touch-action:none;user-select:none}
+.crop canvas{position:absolute;inset:0;width:100%;height:100%}
+.crop .mask{position:absolute;inset:0;background:radial-gradient(circle closest-side,transparent 94%,rgba(0,0,0,.55) 94.6%);pointer-events:none}
+.crop .ring{position:absolute;inset:3%;border-radius:50%;border:2px solid rgba(255,255,255,.9);pointer-events:none}
+.crop .tip{position:absolute;left:0;right:0;bottom:12px;text-align:center;color:#fff;font-weight:700;font-size:13px;text-shadow:0 1px 4px rgba(0,0,0,.6);pointer-events:none}
+.crop .empty{position:absolute;inset:0;display:grid;place-items:center;color:#cfc8b8;font-size:15px;text-align:center;padding:30px}
+.zoom{display:flex;align-items:center;gap:12px;margin-top:14px;font-weight:700;font-size:16px;color:var(--muted)}
+.zoom input{flex:1;accent-color:var(--ink)}
+.btn{display:grid;place-items:center;width:100%;margin-top:12px;height:54px;border-radius:14px;border:0;font-weight:700;font-size:17px;cursor:pointer}
+.pri{background:var(--ink);color:var(--cream);margin-top:16px}
+.sec{background:var(--surface);color:var(--ink)}
+.btn:disabled,.small:disabled{opacity:.45;cursor:default}
+.link{display:block;margin:16px auto 0;background:none;border:0;font-size:14px;color:var(--muted);text-decoration:underline;cursor:pointer}
+.opt{display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:8px;min-height:58px;padding:10px 18px;border-radius:14px;background:var(--surface);font-weight:700;font-size:16px;border:3px solid transparent;text-align:left;cursor:pointer}
+.opt .sub{font-size:13px;color:var(--muted);font-weight:600;margin-top:2px}
+.opt .rd{width:22px;height:22px;border-radius:11px;border:2px solid var(--muted);flex:none}
+.opt.on{border-color:var(--ink)}
+.opt.on .rd{border:7px solid var(--ink)}
+.hours{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.hr{padding:12px 16px;border-radius:14px;background:var(--surface);position:relative}
+.hr .k{font-size:12px;color:var(--muted);font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.hr select{appearance:none;-webkit-appearance:none;border:0;background:transparent;font-weight:700;font-size:28px;margin-top:4px;width:100%;cursor:pointer}
+.hr::after{content:"▾";position:absolute;right:16px;bottom:18px;color:var(--muted);font-size:14px;pointer-events:none}
+.now{margin-top:12px;font-size:14px;color:var(--muted);line-height:1.4}
+.now b{color:var(--ink)}
+.status{margin-top:16px;padding:12px 16px;border-radius:14px;background:var(--band);font-size:14px;font-weight:700;display:none;gap:8px;align-items:center;line-height:1.35}
+.status.show{display:flex}
+.status i{width:8px;height:8px;border-radius:4px;background:var(--ok);display:block;flex:none}
+.status.err i{background:var(--bad)}
+.foot{margin-top:22px;font-size:12px;color:var(--muted);text-align:center;line-height:1.5}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div class="brand"><span class="disp" id="brand">Switch Home · Ajustes</span><span class="ok" id="conn"><i></i><span id="connText">Conectando</span></span></div>
+<div class="tabs" id="tabs">
+  <button class="tab on" data-tab="perfil" data-t="Perfil">Perfil</button>
+  <button class="tab" data-tab="tema" data-t="Tema">Tema</button>
+  <span class="tab soon" data-t="Mais em breve">Mais em breve</span>
+</div>
+
+<section id="perfil">
+  <h1 class="disp" data-t="Perfil">Perfil</h1>
+  <p class="lead" data-t="Nome e foto valem só no Switch Home. A conta do console não muda.">Nome e foto valem só no Switch Home. A conta do console não muda.</p>
+  <div class="lbl" data-t="Usuário">Usuário</div>
+  <div class="users" id="users"></div>
+
+  <div class="lbl" data-t="Nome">Nome</div>
+  <div class="row"><input class="field" id="name" autocomplete="off" enterkeyhint="done"><button class="small" id="saveName" data-t="Salvar">Salvar</button></div>
+  <p class="hint" id="nameHint"></p>
+
+  <div class="lbl" data-t="Foto">Foto</div>
+  <div class="crop" id="crop">
+    <canvas id="view" width="600" height="600"></canvas>
+    <div class="empty" id="empty" data-t="Sem foto">Sem foto</div>
+    <div class="mask"></div><div class="ring"></div>
+    <div class="tip hide" id="tip" data-t="Arraste para posicionar">Arraste para posicionar</div>
+  </div>
+  <div class="zoom" id="zoomRow"><span>−</span><input type="range" id="zoom" min="1" max="4" step="0.01" value="1" disabled><span>+</span></div>
+  <input type="file" id="file" accept="image/*" class="hide">
+  <button class="btn sec" id="pick" data-t="Escolher imagem">Escolher imagem</button>
+  <button class="btn pri" id="send" disabled data-t="Enviar para o Switch">Enviar para o Switch</button>
+  <button class="link" id="reset" data-t="Voltar ao nome e foto da conta">Voltar ao nome e foto da conta</button>
+</section>
+
+<section id="tema" class="hide">
+  <h1 class="disp" data-t="Tema">Tema</h1>
+  <p class="lead" data-t="O mesmo ajuste de Configurações › Tema. O Switch troca na hora.">O mesmo ajuste de Configurações › Tema. O Switch troca na hora.</p>
+  <div class="lbl" data-t="Modo">Modo</div>
+  <button class="opt" data-mode="light"><div data-t="Claro">Claro</div><span class="rd"></span></button>
+  <button class="opt" data-mode="dark"><div data-t="Escuro">Escuro</div><span class="rd"></span></button>
+  <button class="opt" data-mode="auto"><div><span data-t="Automático">Automático</span><div class="sub" data-t="Claro de dia, escuro à noite">Claro de dia, escuro à noite</div></div><span class="rd"></span></button>
+  <div id="hoursBox">
+    <div class="lbl" data-t="Horários">Horários</div>
+    <div class="hours">
+      <label class="hr"><div class="k" data-t="Claro a partir de">Claro a partir de</div><select id="light"></select></label>
+      <label class="hr"><div class="k" data-t="Escuro a partir de">Escuro a partir de</div><select id="dark"></select></label>
+    </div>
+  </div>
+  <p class="now" id="now"></p>
+  <p class="foot hide" id="packNote" data-t="Um pacote de tema com base própria continua valendo por cima deste ajuste.">Um pacote de tema com base própria continua valendo por cima deste ajuste.</p>
+</section>
+
+<div class="status" id="status"><i></i><span id="statusText"></span></div>
+<p class="foot" id="foot" data-t="Funciona enquanto a tela “Abrir no celular” estiver aberta no Switch.">Funciona enquanto a tela “Abrir no celular” estiver aberta no Switch.</p>
+
+<script>
+"use strict";
+// Textos em ingles (o Switch Home diz o idioma em /api/state).
+const EN = {
+  "Perfil":"Profile","Tema":"Theme","Mais em breve":"More soon","Usuário":"User","Nome":"Name","Foto":"Picture",
+  "Nome e foto valem só no Switch Home. A conta do console não muda.":"Name and picture apply only to Switch Home. The console account doesn't change.",
+  "Salvar":"Save","Sem foto":"No picture","Arraste para posicionar":"Drag to position","Escolher imagem":"Choose image",
+  "Enviar para o Switch":"Send to Switch","Voltar ao nome e foto da conta":"Use the account's name and picture",
+  "O mesmo ajuste de Configurações › Tema. O Switch troca na hora.":"Same as Settings › Theme. The Switch changes right away.",
+  "Modo":"Mode","Claro":"Light","Escuro":"Dark","Automático":"Automatic","Claro de dia, escuro à noite":"Light by day, dark at night",
+  "Horários":"Times","Claro a partir de":"Light from","Escuro a partir de":"Dark from",
+  "Um pacote de tema com base própria continua valendo por cima deste ajuste.":"A theme pack with its own base still overrides this setting.",
+  "Funciona enquanto a tela “Abrir no celular” estiver aberta no Switch.":"Works while the “Open on phone” screen is open on the Switch.",
+  "Conectado":"Connected","Conectando":"Connecting","Sem conexão":"Disconnected","Switch Home · Ajustes":"Switch Home · Settings",
+  "Salvo no Switch":"Saved on the Switch","Enviando…":"Sending…","Foto enviada. Já aparece no Switch.":"Picture sent. It's already on the Switch.",
+  "Nome salvo. Já aparece no Switch.":"Name saved. It's already on the Switch.","Nome e foto da conta de volta.":"Account name and picture restored.",
+  "Sem conexão com o Switch. Abra “Abrir no celular” no Switch de novo.":"No connection to the Switch. Open “Open on phone” on the Switch again.",
+  "PIN errado. Leia o QR code de novo.":"Wrong PIN. Scan the QR code again.","Digite o PIN que aparece no Switch":"Enter the PIN shown on the Switch",
+  "Não deu para abrir essa imagem.":"Couldn't open that image.","Até %d letras. Vazio volta ao nome da conta.":"Up to %d letters. Empty uses the account name.",
+  "Agora são %s no Switch: %s.":"It's %s on the Switch: %s.","tema claro":"light theme","tema escuro":"dark theme",
+  "Escurece às %s.":"Gets dark at %s.","Clareia às %s.":"Gets light at %s."
+};
+let lang = "pt";
+const t = s => (lang === "en" && EN[s]) || s;
+const $ = id => document.getElementById(id);
+function translate() {
+  document.documentElement.lang = lang === "en" ? "en" : "pt-BR";
+  document.querySelectorAll("[data-t]").forEach(el => { el.textContent = t(el.dataset.t); });
+  $("brand").textContent = t("Switch Home · Ajustes");
+}
+
+// PIN: vem no endereco do QR code; sem ele, pergunta.
+const params = new URLSearchParams(location.search);
+let pin = params.get("pin") || "";
+if (!pin) pin = (prompt(t("Digite o PIN que aparece no Switch")) || "").trim();
+
+let state = null, userId = "", statusTimer = 0, pinBad = false;
+
+function setConn(ok) {
+  $("conn").classList.toggle("off", !ok);
+  $("connText").textContent = t(ok ? "Conectado" : "Sem conexão");
+}
+function showStatus(text, error) {
+  const box = $("status");
+  $("statusText").textContent = text;
+  box.classList.toggle("err", !!error);
+  box.classList.add("show");
+  clearTimeout(statusTimer);
+  if (!error) statusTimer = setTimeout(() => box.classList.remove("show"), 4000);
+}
+
+async function api(path, options = {}) {
+  const sep = path.includes("?") ? "&" : "?";
+  let res;
+  try {
+    res = await fetch(path + sep + "pin=" + encodeURIComponent(pin), options);
+  } catch (e) {
+    setConn(false);
+    showStatus(t("Sem conexão com o Switch. Abra “Abrir no celular” no Switch de novo."), true);
+    throw e;
+  }
+  setConn(true);
+  if (res.status === 403) {
+    // PIN velho (o Switch gerou outro): parar de perguntar, cada erro conta para o bloqueio.
+    pinBad = true;
+    showStatus(t("PIN errado. Leia o QR code de novo."), true);
+    throw new Error("pin");
+  }
+  if (!res.ok) {
+    let message = "Erro " + res.status;
+    try { message = (await res.json()).error || message; } catch (e) {}
+    showStatus(message, true);
+    throw new Error(message);
+  }
+  return res;
+}
+
+function applyState(next) {
+  state = next;
+  if (state.lang && state.lang !== lang) { lang = state.lang; translate(); }
+  if (!userId || !state.users.some(u => u.id === userId)) userId = state.current || (state.users[0] || {}).id || "";
+  renderUsers();
+  renderTheme();
+}
+
+// ------------------------------------------------------------ perfil
+function photoUrl(id) {
+  return "/api/photo?id=" + id + "&pin=" + encodeURIComponent(pin) + "&v=" + Date.now();
+}
+function initials(name) {
+  return (name || "?").trim().split(/\s+/).slice(0, 2).map(w => w[0] || "").join("").toUpperCase() || "?";
+}
+function renderUsers() {
+  const box = $("users");
+  box.textContent = "";
+  for (const user of state.users) {
+    const chip = document.createElement("button");
+    chip.className = "u" + (user.id === userId ? " on" : "");
+    const av = document.createElement("span");
+    av.className = "av";
+    av.textContent = initials(user.name);
+    const img = new Image();
+    img.onload = () => { av.textContent = ""; av.appendChild(img); };
+    img.src = photoUrl(user.id);
+    chip.appendChild(av);
+    chip.appendChild(document.createTextNode(user.name || "?"));
+    chip.onclick = () => { userId = user.id; clearPicked(); renderUsers(); };
+    box.appendChild(chip);
+  }
+  const user = currentUser();
+  if (!user) return;
+  if (document.activeElement !== $("name")) $("name").value = user.customName ? user.name : "";
+  $("name").placeholder = user.accountName || user.account || "";
+  $("name").maxLength = state.maxName * 2; // o limite real e em letras (emoji conta 2 aqui)
+  $("nameHint").textContent = t("Até %d letras. Vazio volta ao nome da conta.").replace("%d", state.maxName);
+  $("reset").classList.toggle("hide", !user.customName && !user.customPhoto);
+  if (!picked) loadCurrentPhoto();
+}
+function currentUser() {
+  return state && state.users.find(u => u.id === userId);
+}
+
+$("saveName").onclick = async () => {
+  const user = currentUser();
+  if (!user) return;
+  $("saveName").disabled = true;
+  try {
+    const res = await api("/api/name?id=" + user.id, { method: "POST", body: $("name").value.trim() });
+    applyState(await res.json());
+    showStatus(t("Nome salvo. Já aparece no Switch."));
+  } catch (e) {}
+  $("saveName").disabled = false;
+};
+$("name").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("name").blur(); $("saveName").click(); } });
+
+// Recorte: a imagem cobre o quadrado; arrastar move, o controle aproxima.
+const view = $("view"), ctx = view.getContext("2d");
+let image = null, picked = false, zoom = 1, offX = 0, offY = 0;
+
+function baseScale() { return image ? Math.max(view.width / image.width, view.height / image.height) : 1; }
+function clampOffset() {
+  const s = baseScale() * zoom;
+  const maxX = Math.max(0, (image.width * s - view.width) / 2);
+  const maxY = Math.max(0, (image.height * s - view.height) / 2);
+  offX = Math.min(maxX, Math.max(-maxX, offX));
+  offY = Math.min(maxY, Math.max(-maxY, offY));
+}
+function draw(target, size) {
+  const c = target.getContext("2d");
+  c.fillStyle = "#000";
+  c.fillRect(0, 0, size, size);
+  if (!image) return;
+  const k = size / view.width;
+  const s = baseScale() * zoom * k;
+  const w = image.width * s, h = image.height * s;
+  c.imageSmoothingQuality = "high";
+  c.drawImage(image, (size - w) / 2 + offX * k, (size - h) / 2 + offY * k, w, h);
+}
+function redraw() {
+  $("empty").classList.toggle("hide", !!image);
+  $("tip").classList.toggle("hide", !picked);
+  draw(view, view.width);
+}
+function clearPicked() {
+  picked = false;
+  image = null;
+  zoom = 1; offX = 0; offY = 0;
+  $("zoom").value = 1;
+  $("zoom").disabled = true;
+  $("send").disabled = true;
+  $("file").value = "";
+  redraw();
+}
+function loadCurrentPhoto() {
+  const id = userId;
+  const img = new Image();
+  img.onload = () => { if (!picked && id === userId) { image = img; zoom = 1; offX = 0; offY = 0; redraw(); } };
+  img.onerror = () => { if (!picked && id === userId) { image = null; redraw(); } };
+  img.src = photoUrl(id);
+}
+
+$("pick").onclick = () => $("file").click();
+$("file").onchange = () => {
+  const file = $("file").files[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    image = img; picked = true; zoom = 1; offX = 0; offY = 0;
+    $("zoom").value = 1; $("zoom").disabled = false; $("send").disabled = false;
+    redraw();
+  };
+  img.onerror = () => showStatus(t("Não deu para abrir essa imagem."), true);
+  img.src = url;
+};
+$("zoom").oninput = () => { zoom = parseFloat($("zoom").value); clampOffset(); redraw(); };
+
+let drag = null;
+$("crop").addEventListener("pointerdown", e => {
+  if (!picked) return;
+  drag = { x: e.clientX, y: e.clientY, ox: offX, oy: offY };
+  $("crop").setPointerCapture(e.pointerId);
+});
+$("crop").addEventListener("pointermove", e => {
+  if (!drag) return;
+  const k = view.width / $("crop").clientWidth;
+  offX = drag.ox + (e.clientX - drag.x) * k;
+  offY = drag.oy + (e.clientY - drag.y) * k;
+  clampOffset();
+  redraw();
+});
+["pointerup", "pointercancel"].forEach(n => $("crop").addEventListener(n, () => { drag = null; }));
+
+$("send").onclick = async () => {
+  const user = currentUser();
+  if (!user || !picked) return;
+  $("send").disabled = true;
+  showStatus(t("Enviando…"));
+  const out = document.createElement("canvas");
+  out.width = out.height = 256;
+  draw(out, 256);
+  const blob = await new Promise(r => out.toBlob(r, "image/jpeg", 0.9));
+  try {
+    const res = await api("/api/photo?id=" + user.id, { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: blob });
+    clearPicked();
+    applyState(await res.json());
+    showStatus(t("Foto enviada. Já aparece no Switch."));
+  } catch (e) {
+    $("send").disabled = false;
+  }
+};
+
+$("reset").onclick = async () => {
+  const user = currentUser();
+  if (!user) return;
+  try {
+    await api("/api/name?id=" + user.id, { method: "POST", body: "" });
+    const res = await api("/api/photo/reset?id=" + user.id, { method: "POST" });
+    clearPicked();
+    $("name").value = "";
+    applyState(await res.json());
+    showStatus(t("Nome e foto da conta de volta."));
+  } catch (e) {}
+};
+
+// ------------------------------------------------------------ tema
+for (const id of ["light", "dark"]) {
+  const select = $(id);
+  for (let h = 0; h < 24; h++) {
+    const o = document.createElement("option");
+    o.value = h;
+    o.textContent = String(h).padStart(2, "0") + ":00";
+    select.appendChild(o);
+  }
+  select.onchange = () => saveTheme("auto");
+}
+document.querySelectorAll(".opt").forEach(b => { b.onclick = () => saveTheme(b.dataset.mode); });
+
+function renderTheme() {
+  const th = state.theme;
+  document.querySelectorAll(".opt").forEach(b => b.classList.toggle("on", b.dataset.mode === th.mode));
+  $("hoursBox").classList.toggle("hide", th.mode !== "auto");
+  $("light").value = th.light;
+  $("dark").value = th.dark;
+  let now = t("Agora são %s no Switch: %s.").replace("%s", state.time).replace("%s", t(th.darkNow ? "tema escuro" : "tema claro"));
+  if (th.mode === "auto" && th.next) now += " " + t(th.darkNow ? "Clareia às %s." : "Escurece às %s.").replace("%s", th.next);
+  $("now").textContent = now;
+  $("packNote").classList.toggle("hide", !th.pack);
+}
+async function saveTheme(mode) {
+  const body = "mode=" + mode + "&light=" + $("light").value + "&dark=" + $("dark").value;
+  try {
+    const res = await api("/api/theme", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body });
+    applyState(await res.json());
+    showStatus(t("Salvo no Switch"));
+  } catch (e) {}
+}
+
+// ------------------------------------------------------------ abas
+document.querySelectorAll(".tab[data-tab]").forEach(tab => {
+  tab.onclick = () => {
+    document.querySelectorAll(".tab[data-tab]").forEach(o => o.classList.toggle("on", o === tab));
+    document.querySelectorAll("section").forEach(s => s.classList.toggle("hide", s.id !== tab.dataset.tab));
+  };
+});
+
+async function refresh() {
+  try { applyState(await (await api("/api/state")).json()); } catch (e) {}
+}
+redraw();
+refresh();
+// Hora e tema podem mudar no proprio Switch: atualiza de vez em quando.
+setInterval(() => { if (!pinBad && !document.hidden && document.activeElement !== $("name")) refresh(); }, 30000);
+</script>
+</body>
+</html>

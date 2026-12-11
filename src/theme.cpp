@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <dirent.h>
 #include <map>
 
@@ -92,6 +93,91 @@ std::string active()
 void setActive(const std::string& name)
 {
     config::set("theme_pack", name);
+}
+
+namespace
+{
+int clampHour(uint64_t value, int fallback)
+{
+    return value <= 23 ? (int)value : fallback;
+}
+
+int currentHour()
+{
+    std::time_t now = std::time(nullptr);
+    std::tm local {};
+    localtime_r(&now, &local);
+    return local.tm_hour;
+}
+} // namespace
+
+bool isAuto()
+{
+    return config::getBool("theme_auto", false);
+}
+
+Mode mode()
+{
+    if (isAuto())
+        return Mode::Auto;
+    return ui::readDarkTheme() ? Mode::Dark : Mode::Light;
+}
+
+void setMode(Mode mode)
+{
+    config::setBool("theme_auto", mode == Mode::Auto);
+    if (mode != Mode::Auto)
+        ui::writeDarkTheme(mode == Mode::Dark);
+}
+
+int lightHour()
+{
+    return clampHour(config::getU64("theme_light_hour", 7), 7);
+}
+
+int darkHour()
+{
+    return clampHour(config::getU64("theme_dark_hour", 19), 19);
+}
+
+void setHours(int light, int dark)
+{
+    config::Batch batch;
+    config::setU64("theme_light_hour", (uint64_t)std::clamp(light, 0, 23));
+    config::setU64("theme_dark_hour", (uint64_t)std::clamp(dark, 0, 23));
+}
+
+bool darkAt(int hour)
+{
+    int light = lightHour(), dark = darkHour();
+    if (light == dark)
+        return false; // horarios iguais: fica claro
+    // Claro de light ate dark (pode virar a meia-noite se light > dark).
+    bool isLight = light < dark ? (hour >= light && hour < dark) : (hour >= light || hour < dark);
+    return !isLight;
+}
+
+bool wantDark()
+{
+    switch (mode())
+    {
+        case Mode::Dark:
+            return true;
+        case Mode::Auto:
+            return darkAt(currentHour());
+        default:
+            return false;
+    }
+}
+
+std::string nextChange()
+{
+    if (mode() != Mode::Auto || lightHour() == darkHour())
+        return "";
+    int hour = darkAt(currentHour()) ? lightHour() : darkHour();
+    char text[8];
+    std::snprintf(text, sizeof text, "%02d:00", hour);
+    return text;
 }
 
 namespace

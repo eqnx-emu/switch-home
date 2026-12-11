@@ -22,6 +22,17 @@ const std::vector<Notes>& all()
 {
     static const std::vector<Notes> notes = {
         {
+            "0.5.0",
+            "10/12/2026",
+            {
+                "Tema automatico: claro de dia e escuro a noite, com horarios ajustaveis",
+                "Nome e foto proprios no perfil do Switch Home, sem mudar a conta do console",
+                "Item Celular na aba Sistema: QR code abre a pagina de ajustes no celular",
+                "Trocar foto, nome e tema pelo celular",
+            },
+            {},
+        },
+        {
             "0.4.0",
             "10/12/2026",
             {

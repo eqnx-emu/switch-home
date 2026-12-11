@@ -13,7 +13,9 @@ Built in C++ with [libnx](https://github.com/switchbrew/libnx) and [borealis](ht
 ## Features
 
 - **Games and homebrew** in separate tabs, with custom order and folders.
-- **Themes**: light and dark, with optional background music.
+- **Themes**: light, dark or automatic by time of day, with optional background music.
+- **Own profile**: name and picture only inside Switch Home.
+- **Settings from your phone**: the Phone item shows a QR code; change picture, name and theme in the browser.
 - **Lock screen** with the paused game, Wi-Fi and battery.
 - **System tab**: hbmenu, controllers, user, Mii, settings, power options and console info.
 - **Sysmodules**: what is running, RAM used by each one, and on/off at boot.
@@ -60,7 +62,7 @@ Switch Home's changes to borealis live in `patches/` and are applied by CMake au
 ## Releasing a version
 
 ```sh
-git tag v0.4.0 && git push origin v0.4.0
+git tag v0.5.0 && git push origin v0.5.0
 ```
 
 GitHub Actions builds it and creates the Release with `exefs.nsp`, `romfs.bin` and `switch-home-sd.zip`.

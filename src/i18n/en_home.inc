@@ -302,6 +302,6 @@
 {"Estatisticas", "Statistics"},
 {"%s h jogadas", "%s h played"},
 {"historico de jogo", "play history"},
-{"descansar e desligar", "sleep and power off"},
+{"sono e desligar", "sleep, power off"},
 {"Jogo nao encontrado", "Game not found"},
 {"Captura", "Capture"},
