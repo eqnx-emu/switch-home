@@ -241,7 +241,9 @@ static void getIsAutomaticGameplayRecording(void)
     // Try reading our NACP
     rc = nsInitialize();
     if (R_SUCCEEDED(rc)) {
-        NsApplicationControlData data; // note: this is 144KB, which still fits comfortably within the 1MB of stack we have
+        // Fora da pilha: sao 144 KB, e a pilha do carregador pode ser menor que 1 MB
+        // quando o jogo base e outro (ex.: 64 KB com o Octopath), o que derrubava o carregador.
+        static NsApplicationControlData data;
         u64 size=0;
         rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, cur_progid, &data, sizeof(data), &size);
         nsExit();
@@ -586,6 +588,11 @@ int main(int argc, char **argv)
     setupHbHeap();
     getOwnProcessHandle();
     getCodeMemoryCapability();
+    // Pilha propria do NRO (1 MB): a pilha do processo vem do npdm do jogo base,
+    // que pode ter so 64 KB. O trampolim (trampoline.s) reposiciona o sp a partir daqui.
+    static u8 g_nroStack[0x100000] __attribute__((aligned(0x1000)));
+    extern void* __stack_top; // libnx
+    __stack_top = g_nroStack + sizeof(g_nroStack);
     loadNro();
 
     diagAbortWithResult(MAKERESULT(Module_HomebrewLoader, 8));

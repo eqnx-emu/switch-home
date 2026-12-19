@@ -8,7 +8,6 @@
 
 #include <borealis.hpp>
 
-#include <cstdio>
 #include <memory>
 
 using namespace ui;
@@ -21,6 +20,17 @@ namespace whats_new
 const std::vector<Notes>& all()
 {
     static const std::vector<Notes> notes = {
+        {
+            "0.7.1",
+            "19/12/2026",
+            {
+                "Modo portatil mesmo na base: a HOME continua no modo portatil e nao manda imagem para a TV (Configuracoes)",
+            },
+            {
+                "Abrir homebrew com jogo base de pouca memoria (ex.: Octopath) nao derruba mais o Switch Home",
+                "Encaixar na base com um jogo aberto nao derruba mais a HOME",
+            },
+        },
         {
             "0.7.0",
             "11/12/2026",
@@ -314,27 +324,6 @@ void showDialog(const std::string& kicker, const std::string& title, const std::
         hint->setVisibility(brls::Visibility::INVISIBLE);
     }
     brls::Application::giveFocus(scroll);
-
-    // DIAG TEMPORARIO: medidas reais do layout (remover antes de publicar).
-    brls::delay(800, [content, scroll]
-        {
-            FILE* f = std::fopen("sdmc:/switch/switch-home/notes_diag.log", "w");
-            if (!f)
-                return;
-            std::fprintf(f, "scroll y=%.1f h=%.1f w=%.1f off=%.1f\n", scroll->getY(), scroll->getHeight(),
-                scroll->getWidth(), scroll->getContentOffsetY());
-            std::fprintf(f, "content y=%.1f h=%.1f w=%.1f\n", content->getY(), content->getHeight(), content->getWidth());
-            int i = 0;
-            for (brls::View* child : content->getChildren())
-            {
-                std::fprintf(f, "[%d] ly=%.1f h=%.1f w=%.1f\n", i++, child->getLocalY(), child->getHeight(), child->getWidth());
-                if (auto* box = dynamic_cast<brls::Box*>(child))
-                    for (brls::View* sub : box->getChildren())
-                        std::fprintf(f, "    sub lx=%.1f ly=%.1f h=%.1f w=%.1f\n", sub->getLocalX(), sub->getLocalY(),
-                            sub->getHeight(), sub->getWidth());
-            }
-            std::fclose(f);
-        });
 }
 
 std::vector<const Notes*> pendingList(const std::string& seen, const std::string& current)

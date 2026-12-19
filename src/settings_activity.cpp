@@ -583,6 +583,21 @@ void SettingsActivity::buildConsole()
                     refresh();
                 });
         });
+    addToggle(
+        "Modo portatil mesmo na base", [] { return config::getBool("always_handheld", false); },
+        [this](bool on)
+        {
+            Result rc = sysapp::setAlwaysHandheld(on);
+            if (R_FAILED(rc))
+            {
+                char text[64];
+                std::snprintf(text, sizeof text, tr("Nao foi possivel mudar (0x%x)"), (unsigned)rc);
+                toast(text);
+                return;
+            }
+            config::setBool("always_handheld", on);
+            toast(on ? "Na base, a imagem fica na tela do console" : "Na base, a imagem vai para a TV");
+        });
 }
 
 void SettingsActivity::buildSleep()

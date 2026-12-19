@@ -43,6 +43,10 @@
 {"Fuso horario", "Time zone"},
 {"Lista de fusos indisponivel", "Time zone list unavailable"},
 {"Sem permissao para mudar o fuso (0x%x)", "No permission to change the time zone (0x%x)"},
+{"Modo portatil mesmo na base", "Stay in handheld mode when docked"},
+{"Nao foi possivel mudar (0x%x)", "Could not change it (0x%x)"},
+{"Na base, a imagem fica na tela do console", "When docked, the picture stays on the console screen"},
+{"Na base, a imagem vai para a TV", "When docked, the picture goes to the TV"},
 
 // Suspensao
 {"Suspensao automatica", "Auto-Sleep"},

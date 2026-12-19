@@ -1,6 +1,7 @@
 // Ciclo de vida do HOME como System Applet, no mesmo fluxo do qlaunch/uLaunch.
 
 #include "system_applet.hpp"
+#include "config.hpp"
 #include "ecs_server.hpp"
 #include "i18n.hpp"
 #include "updater.hpp"
@@ -703,6 +704,24 @@ void log(const char* fmt, ...)
     trace("%s", text);
 }
 
+// Servico omm (dentro do am): decide entre portatil e TV. O libnx instalado ainda nao tem
+// essas chamadas. A escolha se perde ao reiniciar, por isso init() aplica de novo.
+Result setAlwaysHandheld(bool on)
+{
+    if (!hosversionAtLeast(3, 0, 0))
+        return MAKERESULT(Module_Libnx, LibnxError_IncompatSysVer);
+    Service omm {};
+    Result rc = smGetService(&omm, "omm");
+    if (R_SUCCEEDED(rc))
+    {
+        u8 policy = on ? 1 : 0; // 0 automatico, 1 sempre portatil
+        rc        = serviceDispatchIn(&omm, 10, policy); // SetOperationModePolicy
+        serviceClose(&omm);
+    }
+    trace("modo portatil na base: %d rc=0x%x", on, (unsigned)rc);
+    return rc;
+}
+
 void init(const Callbacks& callbacks)
 {
     g_callbacks = callbacks;
@@ -727,6 +746,9 @@ void init(const Callbacks& callbacks)
     g_recordReady = R_SUCCEEDED(nsGetApplicationRecordUpdateSystemEvent(&g_recordEvent));
     g_gcFailReady = hosversionAtLeast(3, 0, 0) && R_SUCCEEDED(nsGetGameCardMountFailureEvent(&g_gcFailEvent));
     brls_switch_main_loop_hook = mainLoopHook;
+    // Desligado nao chama nada: o padrao do sistema ja e o automatico.
+    if (config::getBool("always_handheld", false))
+        setAlwaysHandheld(true);
 }
 
 // Jogo fechando (closeApplicationAsync) ja conta como fechado para a tela.

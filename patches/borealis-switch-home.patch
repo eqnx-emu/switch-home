@@ -161,6 +161,42 @@ index 8ab7bec0..0ddb6b27 100644
  };
  
  } //namespace brls
+diff --git a/library/include/borealis/platforms/switch/switch_video.hpp b/library/include/borealis/platforms/switch/switch_video.hpp
+index 39e20333..32af8747 100644
+--- a/library/include/borealis/platforms/switch/switch_video.hpp
++++ b/library/include/borealis/platforms/switch/switch_video.hpp
+@@ -77,24 +77,28 @@ class SwitchVideoContext : public VideoContext
+     bool displayResolutionChangeEventReady = true;
+ 
+     void resetFramebuffer(); // triggered by either display resolution change event or operation mode change event
++    bool queryDisplaySize(float& width, float& height);
+     void updateWindowSize();
+     void createFramebufferResources();
+ 
+     void destroyFramebufferResources();
+ 
+-    float framebufferWidth, framebufferHeight;
++    float framebufferWidth = 0.0f, framebufferHeight = 0.0f;
++    // Display size seen at the last reset (the framebuffers may be smaller, see updateWindowSize)
++    float displayWidth = 0.0f, displayHeight = 0.0f;
+     int imageSlot;
+ 
+     dk::UniqueDevice device;
+     dk::UniqueQueue queue;
+     dk::UniqueCmdBuf cmdbuf;
++    // Framebuffers and depth buffer live in their own block, so that a resolution change
++    // gives the memory back before asking for more (CMemPool never frees its blocks).
++    dk::UniqueMemBlock framebuffersMemBlock;
+     dk::UniqueSwapchain swapchain;
+ 
+     dk::Image depthBuffer;
+-    CMemPool::Handle depthBufferHandle;
+ 
+     dk::Image framebuffers[FRAMEBUFFERS_COUNT];
+-    CMemPool::Handle framebuffersHandles[FRAMEBUFFERS_COUNT];
+ 
+     DkCmdList framebuffersCmdLists[FRAMEBUFFERS_COUNT];
+     DkCmdList renderCmdlist;
 diff --git a/library/lib/core/application.cpp b/library/lib/core/application.cpp
 index 48832710..b0ce3f3c 100644
 --- a/library/lib/core/application.cpp
@@ -829,6 +865,182 @@ index 8525abb8..3201460b 100644
      return appletMainLoop();
  }
  
+diff --git a/library/lib/platforms/switch/switch_video.cpp b/library/lib/platforms/switch/switch_video.cpp
+index dc874458..938c04c4 100644
+--- a/library/lib/platforms/switch/switch_video.cpp
++++ b/library/lib/platforms/switch/switch_video.cpp
+@@ -22,6 +22,8 @@ limitations under the License.
+ // nanovg implementation
+ #include <nanovg_dk.h>
+ 
++#include <malloc.h>
++
+ #define HANDHELD_WIDTH 1280.0f
+ #define HANDHELD_HEIGHT 720.0f
+ 
+@@ -32,11 +34,27 @@ limitations under the License.
+ #define CODE_POOL_SIZE 128 * 1024
+ #define DATA_POOL_SIZE 1 * 1024 * 1024
+ 
++// Two RGBA8 framebuffers plus the S8 depth buffer at 1920x1080 (about 20 MB)
++#define DOCKED_FRAMEBUFFERS_SIZE (21 * 1024 * 1024)
++// Heap that must still be free after that, for textures and everything else
++#define DOCKED_HEAP_MARGIN (12 * 1024 * 1024)
++
+ namespace brls
+ {
+ 
+ static constexpr const unsigned STATIC_CMD_SIZE = 0x1000;
+ 
++// deko3d aborts the program when it runs out of memory, so check before asking.
++static bool hasHeapForDockedFramebuffers()
++{
++    void* framebuffers = memalign(DK_MEMBLOCK_ALIGNMENT, DOCKED_FRAMEBUFFERS_SIZE);
++    void* margin       = framebuffers ? malloc(DOCKED_HEAP_MARGIN) : nullptr;
++    bool ok            = framebuffers && margin;
++    free(margin);
++    free(framebuffers);
++    return ok;
++}
++
+ SwitchVideoContext::SwitchVideoContext()
+ {
+     // Get display resolution change event
+@@ -89,10 +107,6 @@ void SwitchVideoContext::createFramebufferResources()
+         .setDimensions(this->framebufferWidth, this->framebufferHeight)
+         .initialize(depthBufferLayout);
+ 
+-    // Create the depth buffer
+-    this->depthBufferHandle = this->imagesPool->allocate(depthBufferLayout.getSize(), depthBufferLayout.getAlignment());
+-    this->depthBuffer.initialize(depthBufferLayout, depthBufferHandle.getMemBlock(), depthBufferHandle.getOffset());
+-
+     // Create layout for the framebuffers
+     dk::ImageLayout framebufferLayout;
+     dk::ImageLayoutMaker { device }
+@@ -106,11 +120,23 @@ void SwitchVideoContext::createFramebufferResources()
+     uint64_t fbSize  = framebufferLayout.getSize();
+     uint32_t fbAlign = framebufferLayout.getAlignment();
+ 
++    // Allocate a single block for everything: framebuffers first, then the depth buffer
++    auto alignUp = [](uint64_t value, uint64_t alignment)
++    { return (value + alignment - 1) & ~(alignment - 1); };
++    uint64_t fbStride    = alignUp(fbSize, fbAlign);
++    uint64_t depthOffset = alignUp(fbStride * FRAMEBUFFERS_COUNT, depthBufferLayout.getAlignment());
++    uint64_t blockSize   = alignUp(depthOffset + depthBufferLayout.getSize(), DK_MEMBLOCK_ALIGNMENT);
++
++    this->framebuffersMemBlock = dk::MemBlockMaker { this->device, static_cast<uint32_t>(blockSize) }
++                                     .setFlags(DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image)
++                                     .create();
++
++    // Create the depth buffer
++    this->depthBuffer.initialize(depthBufferLayout, this->framebuffersMemBlock, depthOffset);
++
+     for (unsigned i = 0; i < FRAMEBUFFERS_COUNT; i++)
+     {
+-        // Allocate a framebuffer
+-        framebuffersHandles[i] = this->imagesPool->allocate(fbSize, fbAlign);
+-        this->framebuffers[i].initialize(framebufferLayout, framebuffersHandles[i].getMemBlock(), framebuffersHandles[i].getOffset());
++        this->framebuffers[i].initialize(framebufferLayout, this->framebuffersMemBlock, fbStride * i);
+ 
+         // Generate a command list that binds it
+         dk::ImageView colorTarget { this->framebuffers[i] }, depthTarget { depthBuffer };
+@@ -158,36 +184,59 @@ void SwitchVideoContext::recordStaticCommands()
+     this->renderCmdlist = cmdbuf.finishList();
+ }
+ 
+-void SwitchVideoContext::updateWindowSize()
++bool SwitchVideoContext::queryDisplaySize(float& displayW, float& displayH)
+ {
+     // First try to get actual resolution with GetDefaultDisplayResolution
+     int32_t width, height;
+     Result rc = appletGetDefaultDisplayResolution(&width, &height);
+-    if (R_SUCCEEDED(rc))
++    if (R_SUCCEEDED(rc) && width > 0 && height > 0)
+     {
+-        this->framebufferWidth  = (float)width;
+-        this->framebufferHeight = (float)height;
++        displayW = (float)width;
++        displayH = (float)height;
+     }
+     // If it failed, use hardcoded resolutions as fallback
+     else
+     {
+-        Logger::warning(fmt::runtime("switch: failed to detect display resolution ({:#x}), falling back to hardcoded resolution"));
++        Logger::warning(fmt::runtime("switch: failed to detect display resolution ({:#x}), falling back to hardcoded resolution"), rc);
+ 
+         switch (appletGetOperationMode())
+         {
+             case AppletOperationMode_Handheld:
+-                this->framebufferWidth  = HANDHELD_WIDTH;
+-                this->framebufferHeight = HANDHELD_HEIGHT;
++                displayW = HANDHELD_WIDTH;
++                displayH = HANDHELD_HEIGHT;
+                 break;
+             case AppletOperationMode_Console:
+-                this->framebufferWidth  = DOCKED_WIDTH;
+-                this->framebufferHeight = DOCKED_HEIGHT;
++                displayW = DOCKED_WIDTH;
++                displayH = DOCKED_HEIGHT;
+                 break;
+             default:
+-                return;
++                return false;
+         }
+     }
+ 
++    return true;
++}
++
++// Must run with the old framebuffers already destroyed: it checks how much heap is left.
++void SwitchVideoContext::updateWindowSize()
++{
++    if (!this->queryDisplaySize(this->displayWidth, this->displayHeight) && this->displayWidth <= 0.0f)
++    {
++        this->displayWidth  = HANDHELD_WIDTH;
++        this->displayHeight = HANDHELD_HEIGHT;
++    }
++
++    this->framebufferWidth  = this->displayWidth;
++    this->framebufferHeight = this->displayHeight;
++
++    // Not enough memory for a bigger picture: keep 720p (the system scales it up)
++    if (this->framebufferHeight > HANDHELD_HEIGHT && !hasHeapForDockedFramebuffers())
++    {
++        Logger::error("switch: low memory, keeping 720p framebuffers");
++        this->framebufferWidth  = HANDHELD_WIDTH;
++        this->framebufferHeight = HANDHELD_HEIGHT;
++    }
++
+     Application::onWindowResized(roundf(this->framebufferWidth), roundf(this->framebufferHeight));
+ 
+     if (this->renderer.has_value())
+@@ -206,6 +255,11 @@ void SwitchVideoContext::resetState()
+ 
+ void SwitchVideoContext::resetFramebuffer()
+ {
++    // The event also fires when the size stays the same
++    float width = 0.0f, height = 0.0f;
++    if (this->swapchain && this->queryDisplaySize(width, height) && width == this->displayWidth && height == this->displayHeight)
++        return;
++
+     brls::Logger::error("resetFramebuffer");
+     this->destroyFramebufferResources();
+     this->updateWindowSize();
+@@ -254,12 +308,8 @@ void SwitchVideoContext::destroyFramebufferResources()
+     // Destroy the swapchain
+     this->swapchain.destroy();
+ 
+-    // Destroy the framebuffers
+-    for (unsigned i = 0; i < FRAMEBUFFERS_COUNT; i++)
+-        framebuffersHandles[i].destroy();
+-
+-    // Destroy the depth buffer
+-    depthBufferHandle.destroy();
++    // Give back the memory of the framebuffers and of the depth buffer
++    this->framebuffersMemBlock.destroy();
+ }
+ 
+ void SwitchVideoContext::appletCallback(AppletHookType hookType)
 diff --git a/library/lib/platforms/switch/switch_wrapper.c b/library/lib/platforms/switch/switch_wrapper.c
 index 83e154e8..d7e230ef 100644
 --- a/library/lib/platforms/switch/switch_wrapper.c

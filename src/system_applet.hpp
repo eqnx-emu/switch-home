@@ -36,6 +36,9 @@ void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 // Liga o laco proprio do borealis e prepara o applet. Chamar uma vez no inicio.
 void init(const Callbacks& callbacks);
 
+// Na base, continua no modo portatil: imagem na tela do console e nada na TV.
+Result setAlwaysHandheld(bool on);
+
 // Jogo em segundo plano (suspenso pelo HOME).
 bool appRunning();
 uint64_t runningProgramId();
