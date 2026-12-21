@@ -1385,6 +1385,11 @@ brls::View* HomeActivity::createContentView()
         endLaunch();
         refreshYHint();
         runningToFront();
+        // Voltou de um jogo ou app: a lista pode ter mudado sem evento do sistema
+        // (instalador que nao avisa). Relê os jogos com a home na frente (updateClock).
+        ListLoad& games  = loadFor(Tab::Games);
+        games.dirty      = true;
+        games.quietTicks = 0;
         // O resto (IPCs de bateria/rede e reabrir o audio) vai para depois do 1o
         // quadro: o sync roda logo apos o frame() desta mesma volta.
         auto token = alive;

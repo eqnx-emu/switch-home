@@ -21,6 +21,14 @@ const std::vector<Notes>& all()
 {
     static const std::vector<Notes> notes = {
         {
+            "0.7.2",
+            "21/12/2026",
+            {},
+            {
+                "Jogo instalado aparece na lista ao voltar para a HOME, sem precisar apagar outro jogo",
+            },
+        },
+        {
             "0.7.1",
             "19/12/2026",
             {

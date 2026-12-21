@@ -32,6 +32,7 @@
 {"versao instalada: %s", "installed version: %s"},
 {"Modo portatil mesmo na base: a HOME continua no modo portatil e nao manda imagem para a TV (Configuracoes)", "Handheld mode even when docked: the HOME stays in handheld mode and sends no picture to the TV (Settings)"},
 {"Abrir homebrew com jogo base de pouca memoria (ex.: Octopath) nao derruba mais o Switch Home", "Opening a homebrew with a low-memory base game (e.g. Octopath) no longer crashes Switch Home"},
+{"Jogo instalado aparece na lista ao voltar para a HOME, sem precisar apagar outro jogo", "An installed game shows up in the list when you return to HOME, without deleting another game"},
 {"Encaixar na base com um jogo aberto nao derruba mais a HOME", "Docking with a game open no longer crashes the HOME"},
 {"Capa em foco com moldura dupla; so o jogo escolhido mostra o nome", "Focused cover with a double frame; only the selected game shows its name"},
 {"Barra de dicas mais limpa, com no maximo cinco atalhos", "Cleaner hints bar, with at most five shortcuts"},
